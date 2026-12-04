@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 
 import { db } from "~/server/db";
 import { chunk as chunkTable, source as sourceTable } from "~/server/db/schema";
@@ -33,8 +33,8 @@ type ExistingSource = {
 
 /**
  * The provenance gate. Pure, so the ordering contract is testable without a DB: an STT
- * transcript is final — nothing upstream can change it, so re-runs must skip before any
- * network call. Runs on the existing row alone, before the transcript is fetched.
+ * transcript is final — nothing upstream can change it, so re-runs skip before fetching it.
+ * Runs on the existing row alone. A skipped row may still repair placeholder metadata.
  */
 export function provenanceGate(existing: ExistingSource | undefined): SkipReason | undefined {
   const provenance = existing?.metadata?.provenance;
@@ -43,8 +43,8 @@ export function provenanceGate(existing: ExistingSource | undefined): SkipReason
 
 /**
  * The hash gate. The transcript IS the content: same sha256 (of INDEX_VERSION + transcript) means
- * chunks, contexts and embeddings would come out identical, so skip before metadata,
- * contextualize, embed or write.
+ * chunks, contexts and embeddings would come out identical, so skip before contextualize, embed
+ * or the chunk swap. A skipped row may still repair placeholder metadata.
  */
 export function hashGate(
   existing: ExistingSource | undefined,
@@ -91,7 +91,8 @@ export function metadataRepair(
 
 /**
  * Skipped rows still get missing metadata back. Only `loadMeta` runs: no transcript, chunk or
- * embedding work. The title guard makes a concurrent writer win instead of being overwritten.
+ * embedding work. The write only lands if neither field changed since the read, so a concurrent
+ * writer wins instead of being overwritten; the title is then re-read rather than guessed.
  */
 async function repairMetadata(
   existing: typeof sourceTable.$inferSelect,
@@ -104,9 +105,20 @@ async function repairMetadata(
   const [saved] = await db
     .update(sourceTable)
     .set(patch)
-    .where(and(eq(sourceTable.id, existing.id), eq(sourceTable.title, existing.title)))
+    .where(
+      and(
+        eq(sourceTable.id, existing.id),
+        eq(sourceTable.title, existing.title),
+        existing.author === null ? isNull(sourceTable.author) : eq(sourceTable.author, existing.author),
+      ),
+    )
     .returning({ title: sourceTable.title });
-  return saved?.title ?? existing.title;
+  if (saved) return saved.title;
+  const current = await db.query.source.findFirst({
+    columns: { title: true },
+    where: eq(sourceTable.id, existing.id),
+  });
+  return current?.title ?? existing.title;
 }
 
 /**
@@ -225,10 +237,11 @@ export async function ingestSource(
       await tx.insert(chunkTable).values(rows.slice(i, i + BATCH));
     }
 
-    return { sourceId, chunks: rows.length };
+    return { sourceId, title: saved!.title, chunks: rows.length };
   });
 
-  return { status: "ingested", ref, sourceId: result.sourceId, title: meta.title, chunks: result.chunks };
+  // The saved title, not `meta.title`: the upsert keeps a known title over a lookup placeholder.
+  return { status: "ingested", ref, sourceId: result.sourceId, title: result.title, chunks: result.chunks };
 }
 
 /** A video is just a video: accepts a video ID or any YouTube URL, never widens to the channel. */

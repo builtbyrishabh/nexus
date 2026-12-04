@@ -1,6 +1,5 @@
 import { Innertube, Log } from "youtubei.js";
 import { YoutubeTranscript } from "youtube-transcript";
-import { z } from "zod";
 
 import { env } from "~/env";
 import type {
@@ -16,6 +15,7 @@ import {
   STT_PROVIDER,
   transcribeAudio,
 } from "~/server/ingest/stt";
+import { metaText } from "~/server/ingest/meta-text";
 import { fetchSupadataCaptions, fetchSupadataMeta } from "~/server/ingest/supadata";
 
 type TranscriptEntry = { text: string; offset: number; duration: number };
@@ -85,9 +85,6 @@ export function toSeconds(transcript: TranscriptEntry[]): Segment[] {
 
 type VideoMeta = Partial<Pick<SourceMeta, "title" | "author">>;
 
-const nonblank = z.string().trim().min(1);
-const oembedResponse = z.object({ title: nonblank.optional(), author_name: nonblank.optional() });
-
 /**
  * Title and author, free when possible. oEmbed answers 401 for videos whose owner disabled
  * embedding, so missing fields come from Supadata when configured (the hosted path: direct
@@ -97,7 +94,7 @@ async function fetchMeta(videoId: string, url: string): Promise<VideoMeta> {
   const oembed = await oembedMeta(url);
   if (oembed.title && oembed.author) return oembed;
   const fallback = env.SUPADATA_API_KEY
-    ? await fetchSupadataMeta(videoId, env.SUPADATA_API_KEY)
+    ? await fetchSupadataMeta(url, env.SUPADATA_API_KEY)
     : await innertubeMeta(videoId);
   return { title: oembed.title ?? fallback?.title, author: oembed.author ?? fallback?.author };
 }
@@ -109,17 +106,27 @@ async function oembedMeta(url: string): Promise<VideoMeta> {
       { signal: AbortSignal.timeout(10_000) },
     );
     if (!res.ok) return {};
-    const parsed = oembedResponse.safeParse(await res.json());
-    return parsed.success ? { title: parsed.data.title, author: parsed.data.author_name } : {};
+    const data = (await res.json()) as { title?: unknown; author_name?: unknown };
+    return { title: metaText(data.title), author: metaText(data.author_name) };
   } catch {
     return {};
   }
 }
 
+const INNERTUBE_META_TIMEOUT_MS = 15_000;
+
+/**
+ * Local-only fallback. The deadline is a race rather than an abort because the shared session's
+ * fetch also serves long STT audio downloads, which must not inherit a metadata timeout.
+ */
 async function innertubeMeta(videoId: string): Promise<VideoMeta | undefined> {
   try {
-    const { basic_info } = await (await getInnertube()).getBasicInfo(videoId);
-    return { title: basic_info.title || undefined, author: basic_info.author || undefined };
+    const lookup = getInnertube().then((yt) => yt.getBasicInfo(videoId));
+    const deadline = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("Innertube metadata timed out")), INNERTUBE_META_TIMEOUT_MS).unref(),
+    );
+    const { basic_info } = await Promise.race([lookup, deadline]);
+    return { title: metaText(basic_info.title), author: metaText(basic_info.author) };
   } catch {
     return undefined;
   }
@@ -196,7 +203,11 @@ async function sttTranscript(videoId: string): Promise<Transcript> {
 let innertube: Promise<Innertube> | undefined;
 function getInnertube() {
   Log.setLevel(Log.Level.NONE); // YouTube's parser warnings are noise for our purposes.
-  return (innertube ??= Innertube.create());
+  // Forget a failed session start so the next call can retry instead of reusing the rejection.
+  return (innertube ??= Innertube.create().catch((error: unknown) => {
+    innertube = undefined;
+    throw error;
+  }));
 }
 
 /**

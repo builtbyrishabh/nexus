@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 
 import type { Segment } from "~/server/domain/types";
+import { metaText } from "~/server/ingest/meta-text";
 
 const transcriptResponse = z.object({
   content: z.array(z.object({
@@ -35,25 +36,18 @@ async function request(url: URL, apiKey: string, signal: AbortSignal): Promise<R
   throw new Error("Supadata retry limit reached");
 }
 
-const metadataResponse = z.object({
-  title: z.string().trim().min(1),
-  author: z.object({ displayName: z.string().trim().min(1).optional() }).optional(),
-});
-
 /** Title and author for one video. Undefined on any failure: metadata never fails an import. */
 export async function fetchSupadataMeta(
-  videoId: string,
+  videoUrl: string,
   apiKey: string,
-): Promise<{ title: string; author?: string } | undefined> {
+): Promise<{ title?: string; author?: string } | undefined> {
   const url = new URL("https://api.supadata.ai/v1/metadata");
-  url.searchParams.set("url", `https://www.youtube.com/watch?v=${videoId}`);
+  url.searchParams.set("url", videoUrl);
   try {
     const response = await request(url, apiKey, AbortSignal.timeout(20_000));
     if (!response.ok) return undefined;
-    const parsed = metadataResponse.safeParse(await response.json());
-    return parsed.success
-      ? { title: parsed.data.title, author: parsed.data.author?.displayName }
-      : undefined;
+    const data = (await response.json()) as { title?: unknown; author?: { displayName?: unknown } | null };
+    return { title: metaText(data.title), author: metaText(data.author?.displayName) };
   } catch {
     return undefined;
   }

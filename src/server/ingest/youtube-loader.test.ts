@@ -276,6 +276,20 @@ describe("loadMeta — metadata survives disabled embedding", () => {
     await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({ title: "oEmbed title", author: "Alex Hormozi" });
   });
 
+  it("keeps each usable field when the other is blank and the fallback is down", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ title: "oEmbed title", author_name: " " }));
+    mocks.getBasicInfo.mockRejectedValue(new Error("bot challenge"));
+    await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({ title: "oEmbed title", author: undefined });
+  });
+
+  it("keeps Supadata's author when its title is null", async () => {
+    mocks.env.SUPADATA_API_KEY = "test-key";
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ title: "oEmbed title" }))
+      .mockResolvedValueOnce(Response.json({ title: null, author: { displayName: "Alex Hormozi" } }));
+    await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({ title: "oEmbed title", author: "Alex Hormozi" });
+  });
+
   it("falls back to the videoId only when every lookup fails", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ title: "   " }));
     mocks.getBasicInfo.mockRejectedValue(new Error("bot challenge"));
