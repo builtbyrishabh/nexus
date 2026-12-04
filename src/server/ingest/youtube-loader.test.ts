@@ -109,6 +109,7 @@ const mocks = vi.hoisted(() => ({
   getBasicInfo: vi.fn(),
   download: vi.fn(),
   transcribe: vi.fn(),
+  create: vi.fn(async () => ({ getBasicInfo: mocks.getBasicInfo })),
 }));
 
 vi.mock("~/env", () => ({ env: mocks.env }));
@@ -118,7 +119,7 @@ vi.mock("youtube-transcript", async (importOriginal) => {
 });
 vi.mock("youtubei.js", () => ({
   Log: { setLevel: () => undefined, Level: { NONE: 0 } },
-  Innertube: { create: async () => ({ getBasicInfo: mocks.getBasicInfo }) },
+  Innertube: { create: () => mocks.create() },
 }));
 vi.mock("ai", () => ({ transcribe: mocks.transcribe }));
 
@@ -294,5 +295,25 @@ describe("loadMeta — metadata survives disabled embedding", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ title: "   " }));
     mocks.getBasicInfo.mockRejectedValue(new Error("bot challenge"));
     await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({ title: ref.externalId, author: undefined });
+  });
+});
+
+describe("Innertube session — a stalled start is not cached", () => {
+  it("evicts a timed-out session start so the next lookup retries", async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    const { youtubeLoader: fresh } = await import("~/server/ingest/youtube-loader");
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({}, { status: 401 }));
+    mocks.create.mockReset();
+    mocks.create.mockReturnValueOnce(new Promise(() => undefined)); // never resolves
+    const first = fresh.loadMeta(ref);
+    await vi.advanceTimersByTimeAsync(31_000);
+    await expect(first).resolves.toMatchObject({ title: ref.externalId });
+    mocks.getBasicInfo.mockResolvedValueOnce({ basic_info: { title: "Real", author: "Alex" } });
+    mocks.create.mockResolvedValueOnce({ getBasicInfo: mocks.getBasicInfo });
+    await expect(fresh.loadMeta(ref)).resolves.toMatchObject({ title: "Real", author: "Alex" });
+    expect(mocks.create).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 });

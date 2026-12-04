@@ -114,18 +114,26 @@ async function oembedMeta(url: string): Promise<VideoMeta> {
 }
 
 const INNERTUBE_META_TIMEOUT_MS = 15_000;
+const INNERTUBE_SESSION_TIMEOUT_MS = 30_000;
 
 /**
- * Local-only fallback. The deadline is a race rather than an abort because the shared session's
- * fetch also serves long STT audio downloads, which must not inherit a metadata timeout.
+ * Reject if `work` outlives `ms`. A race rather than an abort, because the shared session's fetch
+ * also serves long STT audio downloads, which must not inherit a metadata or session timeout.
  */
+function withDeadline<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} timed out`)), ms);
+    timer.unref();
+  });
+  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+}
+
+/** Local-only fallback: bounded, and never fails the import. */
 async function innertubeMeta(videoId: string): Promise<VideoMeta | undefined> {
   try {
     const lookup = getInnertube().then((yt) => yt.getBasicInfo(videoId));
-    const deadline = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error("Innertube metadata timed out")), INNERTUBE_META_TIMEOUT_MS).unref(),
-    );
-    const { basic_info } = await Promise.race([lookup, deadline]);
+    const { basic_info } = await withDeadline(lookup, INNERTUBE_META_TIMEOUT_MS, "Innertube metadata");
     return { title: metaText(basic_info.title), author: metaText(basic_info.author) };
   } catch {
     return undefined;
@@ -201,13 +209,18 @@ async function sttTranscript(videoId: string): Promise<Transcript> {
 
 /** One Innertube session per process (it fetches YouTube's client config on create). */
 let innertube: Promise<Innertube> | undefined;
-function getInnertube() {
+function getInnertube(): Promise<Innertube> {
   Log.setLevel(Log.Level.NONE); // YouTube's parser warnings are noise for our purposes.
-  // Forget a failed session start so the next call can retry instead of reusing the rejection.
-  return (innertube ??= Innertube.create().catch((error: unknown) => {
-    innertube = undefined;
-    throw error;
-  }));
+  if (!innertube) {
+    // Bound the start, and forget a failed or timed-out start (by identity, so a newer session
+    // is never evicted) so the next call retries instead of reusing the rejection.
+    const session = withDeadline(Innertube.create(), INNERTUBE_SESSION_TIMEOUT_MS, "Innertube session start");
+    innertube = session;
+    session.catch(() => {
+      if (innertube === session) innertube = undefined;
+    });
+  }
+  return innertube;
 }
 
 /**

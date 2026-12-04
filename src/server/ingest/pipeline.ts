@@ -15,6 +15,7 @@ import type {
 import { chunkSegments } from "~/server/ingest/chunk";
 import { contextualizeChunks } from "~/server/ingest/contextualize";
 import { embedTexts } from "~/server/ingest/embed";
+import { metaText } from "~/server/ingest/meta-text";
 import { toVideoId, youtubeLoader } from "~/server/ingest/youtube-loader";
 
 /** One vocabulary for every per-source outcome, from a single video to a whole channel. */
@@ -42,9 +43,9 @@ export function provenanceGate(existing: ExistingSource | undefined): SkipReason
 }
 
 /**
- * The hash gate. The transcript IS the content: same sha256 (of INDEX_VERSION + transcript) means
- * chunks, contexts and embeddings would come out identical, so skip before contextualize, embed
- * or the chunk swap. A skipped row may still repair placeholder metadata.
+ * The hash gate. Same sha256 (of INDEX_VERSION + transcript text) means nothing that drives
+ * re-indexing changed, so skip contextualize, embed and the chunk swap. The title also feeds the
+ * context blurb but is not hashed; a skipped row repairs placeholder metadata separately.
  */
 export function hashGate(
   existing: ExistingSource | undefined,
@@ -69,9 +70,13 @@ export function contentHashOf(transcript: Transcript): string {
 
 type StoredMeta = { externalId: string; title: string; author: string | null };
 
-/** A title equal to the external ID is the loader's placeholder for "metadata unknown". */
+/** No usable title: blank (older loaders could store one) or the loader's videoId placeholder. */
+function lacksTitle(row: Pick<StoredMeta, "externalId" | "title">): boolean {
+  return !metaText(row.title) || row.title === row.externalId;
+}
+
 export function hasPlaceholderMeta(row: StoredMeta): boolean {
-  return row.title === row.externalId || !row.author;
+  return lacksTitle(row) || !metaText(row.author);
 }
 
 /**
@@ -83,8 +88,8 @@ export function metadataRepair(
   meta: SourceMeta,
 ): { title?: string; author?: string } | undefined {
   const patch = {
-    ...(row.title === row.externalId && meta.title !== meta.externalId ? { title: meta.title } : {}),
-    ...(!row.author && meta.author ? { author: meta.author } : {}),
+    ...(lacksTitle(row) && !lacksTitle(meta) ? { title: meta.title } : {}),
+    ...(!metaText(row.author) && meta.author ? { author: meta.author } : {}),
   };
   return Object.keys(patch).length > 0 ? patch : undefined;
 }
@@ -92,7 +97,8 @@ export function metadataRepair(
 /**
  * Skipped rows still get missing metadata back. Only `loadMeta` runs: no transcript, chunk or
  * embedding work. The write only lands if neither field changed since the read, so a concurrent
- * writer wins instead of being overwritten; the title is then re-read rather than guessed.
+ * writer wins instead of being overwritten. Whenever this write doesn't land, the title is
+ * re-read rather than guessed, since another import may have fixed it meanwhile.
  */
 async function repairMetadata(
   existing: typeof sourceTable.$inferSelect,
@@ -101,19 +107,20 @@ async function repairMetadata(
 ): Promise<string> {
   if (!hasPlaceholderMeta(existing)) return existing.title;
   const patch = metadataRepair(existing, await loader.loadMeta(ref));
-  if (!patch) return existing.title;
-  const [saved] = await db
-    .update(sourceTable)
-    .set(patch)
-    .where(
-      and(
-        eq(sourceTable.id, existing.id),
-        eq(sourceTable.title, existing.title),
-        existing.author === null ? isNull(sourceTable.author) : eq(sourceTable.author, existing.author),
-      ),
-    )
-    .returning({ title: sourceTable.title });
-  if (saved) return saved.title;
+  if (patch) {
+    const [saved] = await db
+      .update(sourceTable)
+      .set(patch)
+      .where(
+        and(
+          eq(sourceTable.id, existing.id),
+          eq(sourceTable.title, existing.title),
+          existing.author === null ? isNull(sourceTable.author) : eq(sourceTable.author, existing.author),
+        ),
+      )
+      .returning({ title: sourceTable.title });
+    if (saved) return saved.title;
+  }
   const current = await db.query.source.findFirst({
     columns: { title: true },
     where: eq(sourceTable.id, existing.id),
@@ -162,13 +169,15 @@ export async function ingestSource(
   // `context + "\n" + text` (locked storage rule) so the vector carries the context while the
   // raw `text` stays separate for lexical search + display.
   const meta = await loader.loadMeta(ref);
+  // During a lookup outage, situate chunks with the title we already know, not the placeholder.
+  const contextTitle = lacksTitle(meta) && existing && !lacksTitle(existing) ? existing.title : meta.title;
   const transcriptText = transcript.segments.map((s) => s.text).join("\n");
   const built = chunkSegments(transcript.segments);
   const contexts =
     built.length === 0
       ? []
       : await contextualizeChunks(
-          { title: meta.title, text: transcriptText },
+          { title: contextTitle, text: transcriptText },
           built.map((c) => c.text),
         );
   const embeddings =
