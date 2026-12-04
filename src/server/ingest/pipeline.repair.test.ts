@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   where: vi.fn(),
   returning: vi.fn(),
   upsertReturning: vi.fn(),
+  onConflict: vi.fn(),
   contextualize: vi.fn(async (_doc: { title: string }, chunks: string[]) => chunks.map(() => "ctx")),
   embed: vi.fn(async (texts: string[]) => texts.map(() => [0])),
 }));
@@ -21,7 +22,9 @@ vi.mock("~/env", () => ({ env: {} }));
 vi.mock("~/server/db", () => {
   const tx = {
     insert: () => ({
-      values: () => ({ onConflictDoUpdate: () => ({ returning: mocks.upsertReturning }), then: undefined }),
+      values: () => ({
+        onConflictDoUpdate: (config: unknown) => (mocks.onConflict(config), { returning: mocks.upsertReturning }),
+      }),
     }),
     delete: () => ({ where: async () => undefined }),
   };
@@ -72,10 +75,10 @@ describe("ingestSource — skipped rows repair placeholder metadata", () => {
     mocks.returning.mockResolvedValueOnce([{ title: "Real title" }]);
     await expect(ingestSource(ref, loader)).resolves.toMatchObject({ status: "skipped", reason: "unchanged", title: "Real title" });
     expect(mocks.set).toHaveBeenCalledWith({ title: "Real title", author: "Alex Hormozi" });
-    const { sql, params } = sqlOf(mocks.where.mock.calls[0]![0]);
-    expect(sql).toMatch(/"title" = \$\d/);
-    expect(sql).toMatch(/"author" is null/);
-    expect(params).toEqual(expect.arrayContaining(["source-1", ref.externalId]));
+    expect(sqlOf(mocks.where.mock.calls[0]![0])).toMatchObject({
+      sql: '("Nexus_source"."id" = $1 and "Nexus_source"."title" = $2 and "Nexus_source"."author" is null)',
+      params: ["source-1", ref.externalId],
+    });
     expect(mocks.embed).not.toHaveBeenCalled();
   });
 
@@ -83,21 +86,36 @@ describe("ingestSource — skipped rows repair placeholder metadata", () => {
     mocks.findFirst.mockResolvedValueOnce({ ...brokenRow, title: "", author: " " });
     mocks.returning.mockResolvedValueOnce([{ title: "Real title" }]);
     await ingestSource(ref, loader);
-    const { sql, params } = sqlOf(mocks.where.mock.calls[0]![0]);
-    expect(sql).toMatch(/"author" = \$\d/);
-    expect(params).toEqual(expect.arrayContaining(["", " "]));
+    expect(sqlOf(mocks.where.mock.calls[0]![0])).toMatchObject({
+      sql: '("Nexus_source"."id" = $1 and "Nexus_source"."title" = $2 and "Nexus_source"."author" = $3)',
+      params: ["source-1", "", " "],
+    });
   });
 
-  it("re-reads the title when the guarded write loses a race", async () => {
-    mocks.findFirst.mockResolvedValueOnce(brokenRow).mockResolvedValueOnce({ title: "Concurrent title" });
+  it("after losing a race, adds what the other writer left missing (two partial lookups both land)", async () => {
+    loader.loadMeta.mockResolvedValue({ ...ref, url: "u", title: "Real title", author: "Alex Hormozi" });
+    mocks.findFirst
+      .mockResolvedValueOnce(brokenRow)
+      .mockResolvedValueOnce({ ...brokenRow, title: "Their title", author: null });
+    mocks.returning.mockResolvedValueOnce([]).mockResolvedValueOnce([{ title: "Their title" }]);
+    await expect(ingestSource(ref, loader)).resolves.toMatchObject({ title: "Their title" });
+    expect(mocks.set).toHaveBeenLastCalledWith({ author: "Alex Hormozi" });
+    expect(sqlOf(mocks.where.mock.calls[1]![0]).params).toEqual(["source-1", "Their title"]);
+  });
+
+  it("stops after a lost race when the other writer already completed the row", async () => {
+    mocks.findFirst
+      .mockResolvedValueOnce(brokenRow)
+      .mockResolvedValueOnce({ ...brokenRow, title: "Concurrent title", author: "Someone" });
     mocks.returning.mockResolvedValueOnce([]);
     await expect(ingestSource(ref, loader)).resolves.toMatchObject({ title: "Concurrent title" });
+    expect(mocks.set).toHaveBeenCalledTimes(1);
   });
 
-  it("re-reads the title when the lookup finds nothing but another import fixed it", async () => {
+  it("returns the stored title when the lookup finds nothing to add", async () => {
     loader.loadMeta.mockResolvedValue({ ...ref, url: "u", title: ref.externalId, author: undefined } as never);
-    mocks.findFirst.mockResolvedValueOnce(brokenRow).mockResolvedValueOnce({ title: "Fixed elsewhere" });
-    await expect(ingestSource(ref, loader)).resolves.toMatchObject({ title: "Fixed elsewhere" });
+    mocks.findFirst.mockResolvedValueOnce(brokenRow);
+    await expect(ingestSource(ref, loader)).resolves.toMatchObject({ title: ref.externalId });
     expect(mocks.set).not.toHaveBeenCalled();
   });
 
@@ -117,5 +135,10 @@ describe("ingestSource — a lookup outage during a transcript change", () => {
     mocks.upsertReturning.mockResolvedValueOnce([{ id: "source-1", title: "Known title" }]);
     await expect(ingestSource(ref, loader)).resolves.toMatchObject({ status: "ingested", title: "Known title" });
     expect(mocks.contextualize.mock.calls[0]![0]).toMatchObject({ title: "Known title" });
+    const { set } = mocks.onConflict.mock.calls[0]![0] as { set: { title: SQL; author: SQL } };
+    expect(sqlOf(set.title).sql).toBe(
+      'case when excluded.title = excluded.external_id then "Nexus_source"."title" else excluded.title end',
+    );
+    expect(sqlOf(set.author).sql).toBe('coalesce(excluded.author, "Nexus_source"."author")');
   });
 });

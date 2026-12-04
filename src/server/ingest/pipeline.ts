@@ -96,9 +96,9 @@ export function metadataRepair(
 
 /**
  * Skipped rows still get missing metadata back. Only `loadMeta` runs: no transcript, chunk or
- * embedding work. The write only lands if neither field changed since the read, so a concurrent
- * writer wins instead of being overwritten. Whenever this write doesn't land, the title is
- * re-read rather than guessed, since another import may have fixed it meanwhile.
+ * embedding work. Each write only lands if neither field changed since it was read, so a
+ * concurrent writer is never overwritten. After a miss, the row is re-read and the fields this
+ * lookup can still add are retried once, so two partial lookups (one title, one author) both land.
  */
 async function repairMetadata(
   existing: typeof sourceTable.$inferSelect,
@@ -106,26 +106,31 @@ async function repairMetadata(
   loader: SourceLoader,
 ): Promise<string> {
   if (!hasPlaceholderMeta(existing)) return existing.title;
-  const patch = metadataRepair(existing, await loader.loadMeta(ref));
-  if (patch) {
+  const meta = await loader.loadMeta(ref);
+  let row: StoredMeta & { id: string } = existing;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const patch = metadataRepair(row, meta);
+    if (!patch) return row.title;
     const [saved] = await db
       .update(sourceTable)
       .set(patch)
       .where(
         and(
-          eq(sourceTable.id, existing.id),
-          eq(sourceTable.title, existing.title),
-          existing.author === null ? isNull(sourceTable.author) : eq(sourceTable.author, existing.author),
+          eq(sourceTable.id, row.id),
+          eq(sourceTable.title, row.title),
+          row.author === null ? isNull(sourceTable.author) : eq(sourceTable.author, row.author),
         ),
       )
       .returning({ title: sourceTable.title });
     if (saved) return saved.title;
+    const current = await db.query.source.findFirst({
+      columns: { id: true, externalId: true, title: true, author: true },
+      where: eq(sourceTable.id, row.id),
+    });
+    if (!current) return row.title;
+    row = current;
   }
-  const current = await db.query.source.findFirst({
-    columns: { title: true },
-    where: eq(sourceTable.id, existing.id),
-  });
-  return current?.title ?? existing.title;
+  return row.title;
 }
 
 /**

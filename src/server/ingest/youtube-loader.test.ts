@@ -109,7 +109,7 @@ const mocks = vi.hoisted(() => ({
   getBasicInfo: vi.fn(),
   download: vi.fn(),
   transcribe: vi.fn(),
-  create: vi.fn(async () => ({ getBasicInfo: mocks.getBasicInfo })),
+  create: vi.fn(async (_opts?: unknown) => ({ getBasicInfo: mocks.getBasicInfo })),
 }));
 
 vi.mock("~/env", () => ({ env: mocks.env }));
@@ -119,7 +119,7 @@ vi.mock("youtube-transcript", async (importOriginal) => {
 });
 vi.mock("youtubei.js", () => ({
   Log: { setLevel: () => undefined, Level: { NONE: 0 } },
-  Innertube: { create: () => mocks.create() },
+  Innertube: { create: (opts?: unknown) => mocks.create(opts) },
 }));
 vi.mock("ai", () => ({ transcribe: mocks.transcribe }));
 
@@ -299,6 +299,14 @@ describe("loadMeta — metadata survives disabled embedding", () => {
 });
 
 describe("Innertube session — a stalled start is not cached", () => {
+  beforeEach(() => {
+    mocks.env.SUPADATA_API_KEY = undefined; // the local (Innertube) path, whatever ran before
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
   it("evicts a timed-out session start so the next lookup retries", async () => {
     vi.useFakeTimers();
     vi.resetModules();
@@ -313,7 +321,5 @@ describe("Innertube session — a stalled start is not cached", () => {
     mocks.create.mockResolvedValueOnce({ getBasicInfo: mocks.getBasicInfo });
     await expect(fresh.loadMeta(ref)).resolves.toMatchObject({ title: "Real", author: "Alex" });
     expect(mocks.create).toHaveBeenCalledTimes(2);
-    vi.useRealTimers();
-    vi.restoreAllMocks();
   });
 });

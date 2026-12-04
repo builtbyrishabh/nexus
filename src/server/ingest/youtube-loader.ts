@@ -131,8 +131,13 @@ function withDeadline<T>(work: Promise<T>, ms: number, what: string): Promise<T>
 
 /** Local-only fallback: bounded, and never fails the import. */
 async function innertubeMeta(videoId: string): Promise<VideoMeta | undefined> {
+  const expired = AbortSignal.timeout(INNERTUBE_META_TIMEOUT_MS);
   try {
-    const lookup = getInnertube().then((yt) => yt.getBasicInfo(videoId));
+    // If the session arrives after our deadline, don't issue a lookup nobody is waiting for.
+    const lookup = getInnertube().then((yt) => {
+      expired.throwIfAborted();
+      return yt.getBasicInfo(videoId);
+    });
     const { basic_info } = await withDeadline(lookup, INNERTUBE_META_TIMEOUT_MS, "Innertube metadata");
     return { title: metaText(basic_info.title), author: metaText(basic_info.author) };
   } catch {
@@ -212,11 +217,24 @@ let innertube: Promise<Innertube> | undefined;
 function getInnertube(): Promise<Innertube> {
   Log.setLevel(Log.Level.NONE); // YouTube's parser warnings are noise for our purposes.
   if (!innertube) {
-    // Bound the start, and forget a failed or timed-out start (by identity, so a newer session
-    // is never evicted) so the next call retries instead of reusing the rejection.
-    const session = withDeadline(Innertube.create(), INNERTUBE_SESSION_TIMEOUT_MS, "Innertube session start");
+    // Bound the start. A failed or timed-out start aborts its own in-flight requests and is
+    // forgotten (by identity, so a newer session is never evicted) so the next call retries.
+    // The abort only reaches startup requests; a ready session's calls (STT downloads) keep theirs.
+    const startup = new AbortController();
+    let ready = false;
+    const session = withDeadline(
+      Innertube.create({
+        fetch: (input, init) => fetch(input, ready ? init : { ...init, signal: startup.signal }),
+      }),
+      INNERTUBE_SESSION_TIMEOUT_MS,
+      "Innertube session start",
+    ).then((yt) => {
+      ready = true;
+      return yt;
+    });
     innertube = session;
     session.catch(() => {
+      startup.abort();
       if (innertube === session) innertube = undefined;
     });
   }
