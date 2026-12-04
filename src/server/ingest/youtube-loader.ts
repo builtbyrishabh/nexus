@@ -84,24 +84,50 @@ export function toSeconds(transcript: TranscriptEntry[]): Segment[] {
   }));
 }
 
+type VideoMeta = { title: string; author?: string };
+
 /**
- * Resolve human-readable video metadata without an API key via YouTube's public oEmbed
- * endpoint. Falls back to the videoId if unavailable.
+ * Resolve human-readable video metadata without an API key. oEmbed answers 401 for videos whose
+ * owner disabled embedding, so fall back to the watch page's own title tags. The videoId is the
+ * title only when both fail.
  */
-async function fetchMeta(
-  videoId: string,
-): Promise<{ title: string; author?: string }> {
+async function fetchMeta(videoId: string): Promise<VideoMeta> {
   const url = `https://www.youtube.com/watch?v=${videoId}`;
+  return (await oembedMeta(url)) ?? (await watchPageMeta(url)) ?? { title: videoId };
+}
+
+async function oembedMeta(url: string): Promise<VideoMeta | undefined> {
   try {
     const res = await fetch(
       `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`,
     );
-    if (!res.ok) return { title: videoId };
+    if (!res.ok) return undefined;
     const data = (await res.json()) as OEmbed;
-    return { title: data.title ?? videoId, author: data.author_name };
+    return data.title ? { title: data.title, author: data.author_name } : undefined;
   } catch {
-    return { title: videoId };
+    return undefined;
   }
+}
+
+async function watchPageMeta(url: string): Promise<VideoMeta | undefined> {
+  try {
+    const res = await fetch(url, { headers: { "accept-language": "en-US,en;q=0.9" } });
+    if (!res.ok) return undefined;
+    const page = await res.text();
+    const title = tagContent(page, /<meta name="title" content="([^"]*)"/);
+    if (!title) return undefined;
+    return { title, author: tagContent(page, /<link itemprop="name" content="([^"]*)"/) };
+  } catch {
+    return undefined;
+  }
+}
+
+const ENTITIES: Record<string, string> = { amp: "&", quot: '"', "#39": "'", lt: "<", gt: ">" };
+
+/** First capture of `pattern`, with the HTML entities YouTube emits in attributes decoded. */
+function tagContent(page: string, pattern: RegExp): string | undefined {
+  const raw = pattern.exec(page)?.[1];
+  return raw?.replace(/&(amp|quot|#39|lt|gt);/g, (_, name: string) => ENTITIES[name]!) || undefined;
 }
 
 /** Only a playable video with no caption tracks may use paid speech-to-text. */

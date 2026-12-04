@@ -248,3 +248,31 @@ describe("loadTranscript — captions first, STT only behind every guard", () =>
     fetchSpy.mockRestore();
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// loadMeta — oEmbed refuses videos with embedding disabled (401), so the watch page is the
+// fallback. Storing the bare videoId as the title is the last resort, never the first.
+// ---------------------------------------------------------------------------------------------
+
+describe("loadMeta — titles survive disabled embedding", () => {
+  it("falls back to the watch page title and author when oEmbed returns 401", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({}, { status: 401 }))
+      .mockResolvedValueOnce(new Response(
+        '<meta name="title" content="Tom &amp; Jerry&#39;s &quot;Plan&quot;"><link itemprop="name" content="Alex Hormozi">',
+      ));
+    await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({
+      title: `Tom & Jerry's "Plan"`,
+      author: "Alex Hormozi",
+    });
+    fetchSpy.mockRestore();
+  });
+
+  it("uses the videoId only when both lookups fail", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({}, { status: 401 }))
+      .mockResolvedValueOnce(new Response("<html></html>"));
+    await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({ title: ref.externalId, author: undefined });
+    fetchSpy.mockRestore();
+  });
+});
