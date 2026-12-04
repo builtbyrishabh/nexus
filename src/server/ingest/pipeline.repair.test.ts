@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Transcript } from "~/server/domain/types";
+
 // ingestSource wiring for skipped rows: placeholder metadata is repaired with loadMeta alone,
 // and a concurrent writer wins. The DB, contextualize and embed seams are mocked.
 const mocks = vi.hoisted(() => ({
@@ -28,7 +30,7 @@ vi.mock("~/server/ingest/embed", () => ({ embedTexts: mocks.embed }));
 const { contentHashOf, ingestSource } = await import("~/server/ingest/pipeline");
 
 const ref = { kind: "youtube_video", externalId: "qsXxckCbci0" } as const;
-const transcript = { segments: [{ text: "hi" }], provenance: "captions" } as const;
+const transcript: Transcript = { segments: [{ text: "hi" }], provenance: "captions" };
 const loader = {
   discover: vi.fn(),
   loadTranscript: vi.fn(async () => transcript),
