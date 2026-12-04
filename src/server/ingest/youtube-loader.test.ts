@@ -298,28 +298,69 @@ describe("loadMeta — metadata survives disabled embedding", () => {
   });
 });
 
-describe("Innertube session — a stalled start is not cached", () => {
+describe("Innertube metadata — deadlines, cancellation and retries", () => {
   beforeEach(() => {
     mocks.env.SUPADATA_API_KEY = undefined; // the local (Innertube) path, whatever ran before
+    vi.useFakeTimers();
+    vi.resetModules();
   });
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
-  it("evicts a timed-out session start so the next lookup retries", async () => {
-    vi.useFakeTimers();
-    vi.resetModules();
-    const { youtubeLoader: fresh } = await import("~/server/ingest/youtube-loader");
+  const fresh = async () => (await import("~/server/ingest/youtube-loader")).youtubeLoader;
+
+  it("settles at the 15s metadata deadline while the session start is still pending, then recovers after 30s", async () => {
+    const loader = await fresh();
     vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({}, { status: 401 }));
     mocks.create.mockReset();
-    mocks.create.mockReturnValueOnce(new Promise(() => undefined)); // never resolves
-    const first = fresh.loadMeta(ref);
-    await vi.advanceTimersByTimeAsync(31_000);
+    mocks.create.mockReturnValueOnce(new Promise(() => undefined)); // session start never resolves
+    let settled = false;
+    const first = loader.loadMeta(ref).then((meta) => ((settled = true), meta));
+    await vi.advanceTimersByTimeAsync(14_900);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
     await expect(first).resolves.toMatchObject({ title: ref.externalId });
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(15_000); // past the 30s session deadline: start evicted
     mocks.getBasicInfo.mockResolvedValueOnce({ basic_info: { title: "Real", author: "Alex" } });
     mocks.create.mockResolvedValueOnce({ getBasicInfo: mocks.getBasicInfo });
-    await expect(fresh.loadMeta(ref)).resolves.toMatchObject({ title: "Real", author: "Alex" });
+    await expect(loader.loadMeta(ref)).resolves.toMatchObject({ title: "Real", author: "Alex" });
     expect(mocks.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("aborts the session request a lookup started once its deadline passes", async () => {
+    const loader = await fresh();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (String(input).includes("oembed")) return Response.json({}, { status: 401 });
+      return new Promise<Response>((_, reject) =>
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)),
+      );
+    });
+    mocks.create.mockReset();
+    mocks.create.mockImplementationOnce(async (opts?: unknown) => ({
+      getBasicInfo: vi.fn(() => (opts as { fetch: typeof fetch }).fetch("https://www.youtube.com/youtubei/v1/player")),
+    }));
+    const meta = loader.loadMeta(ref);
+    await vi.advanceTimersByTimeAsync(15_100);
+    await expect(meta).resolves.toMatchObject({ title: ref.externalId });
+    const playerCall = fetchSpy.mock.calls.find(([input]) => String(input).includes("player"));
+    expect(playerCall?.[1]?.signal?.aborted).toBe(true);
+  });
+
+  it("retries a transient failure within the deadline", async () => {
+    const loader = await fresh();
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({}, { status: 401 }));
+    mocks.create.mockReset();
+    mocks.create.mockResolvedValueOnce({ getBasicInfo: mocks.getBasicInfo });
+    mocks.getBasicInfo
+      .mockRejectedValueOnce(new Error("503"))
+      .mockResolvedValueOnce({ basic_info: { title: "Real", author: "Alex" } });
+    const meta = loader.loadMeta(ref);
+    await vi.advanceTimersByTimeAsync(1_100);
+    await expect(meta).resolves.toMatchObject({ title: "Real", author: "Alex" });
+    expect(mocks.getBasicInfo).toHaveBeenCalledTimes(2);
   });
 });

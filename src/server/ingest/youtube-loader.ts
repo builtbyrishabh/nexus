@@ -1,3 +1,6 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { setTimeout as delay } from "node:timers/promises";
+
 import { Innertube, Log } from "youtubei.js";
 import { YoutubeTranscript } from "youtube-transcript";
 
@@ -129,19 +132,42 @@ function withDeadline<T>(work: Promise<T>, ms: number, what: string): Promise<T>
   return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
 }
 
-/** Local-only fallback: bounded, and never fails the import. */
+/**
+ * The abort signal of the metadata lookup running in the current async context. The shared
+ * session's fetch reads it, so only requests made inside `innertubeMeta` are cancelled at the
+ * deadline; STT downloads on the same session run outside this scope and keep their own lifetime.
+ */
+const metadataSignal = new AsyncLocalStorage<AbortSignal>();
+
+const INNERTUBE_META_ATTEMPTS = 3;
+
+/** Local-only fallback: retried, cancelled at its deadline, and never fails the import. */
 async function innertubeMeta(videoId: string): Promise<VideoMeta | undefined> {
-  const expired = AbortSignal.timeout(INNERTUBE_META_TIMEOUT_MS);
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(new Error("Innertube metadata timed out")), INNERTUBE_META_TIMEOUT_MS);
+  timer.unref();
+  const { signal } = deadline;
+  const lookup = metadataSignal.run(signal, async () => {
+    const yt = await getInnertube();
+    for (let attempt = 1; ; attempt++) {
+      signal.throwIfAborted();
+      try {
+        return (await yt.getBasicInfo(videoId)).basic_info;
+      } catch (error) {
+        if (signal.aborted || attempt === INNERTUBE_META_ATTEMPTS) throw error;
+        await delay(1000 * attempt, undefined, { signal });
+      }
+    }
+  });
   try {
-    // If the session arrives after our deadline, don't issue a lookup nobody is waiting for.
-    const lookup = getInnertube().then((yt) => {
-      expired.throwIfAborted();
-      return yt.getBasicInfo(videoId);
-    });
-    const { basic_info } = await withDeadline(lookup, INNERTUBE_META_TIMEOUT_MS, "Innertube metadata");
-    return { title: metaText(basic_info.title), author: metaText(basic_info.author) };
+    const basicInfo = await withDeadline(lookup, INNERTUBE_META_TIMEOUT_MS, "Innertube metadata");
+    return { title: metaText(basicInfo.title), author: metaText(basicInfo.author) };
   } catch {
+    deadline.abort(); // stop whatever is still in flight, e.g. after a session start that timed out
+    lookup.catch(() => undefined); // its late rejection has nobody left to handle it
     return undefined;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -219,12 +245,17 @@ function getInnertube(): Promise<Innertube> {
   if (!innertube) {
     // Bound the start. A failed or timed-out start aborts its own in-flight requests and is
     // forgotten (by identity, so a newer session is never evicted) so the next call retries.
-    // The abort only reaches startup requests; a ready session's calls (STT downloads) keep theirs.
+    // That abort only reaches startup requests; afterwards a request is cancelled only by its own
+    // signal or by an enclosing metadata lookup's deadline (see `metadataSignal`).
     const startup = new AbortController();
     let ready = false;
     const session = withDeadline(
       Innertube.create({
-        fetch: (input, init) => fetch(input, ready ? init : { ...init, signal: startup.signal }),
+        fetch: (input, init) => {
+          const signals = [init?.signal, ready ? undefined : startup.signal, metadataSignal.getStore()];
+          const active = signals.filter((s): s is AbortSignal => s instanceof AbortSignal);
+          return fetch(input, active.length ? { ...init, signal: AbortSignal.any(active) } : init);
+        },
       }),
       INNERTUBE_SESSION_TIMEOUT_MS,
       "Innertube session start",
