@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 
 import type { Segment } from "~/server/domain/types";
+import { metaText } from "~/server/ingest/meta-text";
 
 const transcriptResponse = z.object({
   content: z.array(z.object({
@@ -33,6 +34,23 @@ async function request(url: URL, apiKey: string, signal: AbortSignal): Promise<R
     return response;
   }
   throw new Error("Supadata retry limit reached");
+}
+
+/** Title and author for one video. Undefined on any failure: metadata never fails an import. */
+export async function fetchSupadataMeta(
+  videoUrl: string,
+  apiKey: string,
+): Promise<{ title?: string; author?: string } | undefined> {
+  const url = new URL("https://api.supadata.ai/v1/metadata");
+  url.searchParams.set("url", videoUrl);
+  try {
+    const response = await request(url, apiKey, AbortSignal.timeout(20_000));
+    if (!response.ok) return undefined;
+    const data = (await response.json()) as { title?: unknown; author?: { displayName?: unknown } | null };
+    return { title: metaText(data.title), author: metaText(data.author?.displayName) };
+  } catch {
+    return undefined;
+  }
 }
 
 /** Fetch only existing captions. `mode=native` never starts paid AI transcription. */
