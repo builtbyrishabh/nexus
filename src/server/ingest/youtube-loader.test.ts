@@ -2,7 +2,7 @@ import {
   YoutubeTranscriptTooManyRequestError,
   YoutubeTranscriptVideoUnavailableError,
 } from "youtube-transcript";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   creatorHandleOf,
@@ -250,29 +250,35 @@ describe("loadTranscript — captions first, STT only behind every guard", () =>
 });
 
 // ---------------------------------------------------------------------------------------------
-// loadMeta — oEmbed refuses videos with embedding disabled (401), so the watch page is the
-// fallback. Storing the bare videoId as the title is the last resort, never the first.
+// loadMeta — oEmbed answers 401 when embedding is disabled. Missing fields come from Supadata
+// (hosted) or Innertube (local); the bare videoId is only the last resort.
 // ---------------------------------------------------------------------------------------------
 
-describe("loadMeta — titles survive disabled embedding", () => {
-  it("falls back to the watch page title and author when oEmbed returns 401", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch")
+describe("loadMeta — metadata survives disabled embedding", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.env.SUPADATA_API_KEY = undefined;
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("fills both fields from Supadata when configured", async () => {
+    mocks.env.SUPADATA_API_KEY = "test-key";
+    vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(Response.json({}, { status: 401 }))
-      .mockResolvedValueOnce(new Response(
-        '<meta name="title" content="Tom &amp; Jerry&#39;s &quot;Plan&quot;"><link itemprop="name" content="Alex Hormozi">',
-      ));
-    await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({
-      title: `Tom & Jerry's "Plan"`,
-      author: "Alex Hormozi",
-    });
-    fetchSpy.mockRestore();
+      .mockResolvedValueOnce(Response.json({ title: "Real title", author: { displayName: "Alex Hormozi" } }));
+    await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({ title: "Real title", author: "Alex Hormozi" });
+    expect(mocks.getBasicInfo).not.toHaveBeenCalled();
   });
 
-  it("uses the videoId only when both lookups fail", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(Response.json({}, { status: 401 }))
-      .mockResolvedValueOnce(new Response("<html></html>"));
+  it("uses Innertube locally and keeps oEmbed's title when only the author is missing", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ title: "oEmbed title" }));
+    mocks.getBasicInfo.mockResolvedValue({ basic_info: { title: "Innertube title", author: "Alex Hormozi" } });
+    await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({ title: "oEmbed title", author: "Alex Hormozi" });
+  });
+
+  it("falls back to the videoId only when every lookup fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ title: "   " }));
+    mocks.getBasicInfo.mockRejectedValue(new Error("bot challenge"));
     await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({ title: ref.externalId, author: undefined });
-    fetchSpy.mockRestore();
   });
 });

@@ -35,6 +35,30 @@ async function request(url: URL, apiKey: string, signal: AbortSignal): Promise<R
   throw new Error("Supadata retry limit reached");
 }
 
+const metadataResponse = z.object({
+  title: z.string().trim().min(1),
+  author: z.object({ displayName: z.string().trim().min(1).optional() }).optional(),
+});
+
+/** Title and author for one video. Undefined on any failure: metadata never fails an import. */
+export async function fetchSupadataMeta(
+  videoId: string,
+  apiKey: string,
+): Promise<{ title: string; author?: string } | undefined> {
+  const url = new URL("https://api.supadata.ai/v1/metadata");
+  url.searchParams.set("url", `https://www.youtube.com/watch?v=${videoId}`);
+  try {
+    const response = await request(url, apiKey, AbortSignal.timeout(20_000));
+    if (!response.ok) return undefined;
+    const parsed = metadataResponse.safeParse(await response.json());
+    return parsed.success
+      ? { title: parsed.data.title, author: parsed.data.author?.displayName }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Fetch only existing captions. `mode=native` never starts paid AI transcription. */
 export async function fetchSupadataCaptions(
   videoId: string,

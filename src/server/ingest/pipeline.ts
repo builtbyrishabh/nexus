@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 import { db } from "~/server/db";
 import { chunk as chunkTable, source as sourceTable } from "~/server/db/schema";
 import type { NewChunk } from "~/server/db/schema";
 import type {
   SourceLoader,
+  SourceMeta,
   SourceProvenance,
   SourceRef,
   Transcript,
@@ -66,6 +67,48 @@ export function contentHashOf(transcript: Transcript): string {
     .digest("hex");
 }
 
+type StoredMeta = { externalId: string; title: string; author: string | null };
+
+/** A title equal to the external ID is the loader's placeholder for "metadata unknown". */
+export function hasPlaceholderMeta(row: StoredMeta): boolean {
+  return row.title === row.externalId || !row.author;
+}
+
+/**
+ * The fields a fresh lookup can fill on a row stored without them. Pure, so the repair rule is
+ * testable without a DB. Known values are never replaced, and placeholders are never written.
+ */
+export function metadataRepair(
+  row: StoredMeta,
+  meta: SourceMeta,
+): { title?: string; author?: string } | undefined {
+  const patch = {
+    ...(row.title === row.externalId && meta.title !== meta.externalId ? { title: meta.title } : {}),
+    ...(!row.author && meta.author ? { author: meta.author } : {}),
+  };
+  return Object.keys(patch).length > 0 ? patch : undefined;
+}
+
+/**
+ * Skipped rows still get missing metadata back. Only `loadMeta` runs: no transcript, chunk or
+ * embedding work. The title guard makes a concurrent writer win instead of being overwritten.
+ */
+async function repairMetadata(
+  existing: typeof sourceTable.$inferSelect,
+  ref: SourceRef,
+  loader: SourceLoader,
+): Promise<string> {
+  if (!hasPlaceholderMeta(existing)) return existing.title;
+  const patch = metadataRepair(existing, await loader.loadMeta(ref));
+  if (!patch) return existing.title;
+  const [saved] = await db
+    .update(sourceTable)
+    .set(patch)
+    .where(and(eq(sourceTable.id, existing.id), eq(sourceTable.title, existing.title)))
+    .returning({ title: sourceTable.title });
+  return saved?.title ?? existing.title;
+}
+
 /**
  * Ingest one source end-to-end, idempotently, without naming a source kind. Gates run
  * cheapest first (provenance, then hash); only then `loadMeta -> chunk -> contextualize ->
@@ -89,7 +132,8 @@ export async function ingestSource(
 
   const sttFinal = provenanceGate(existing);
   if (existing && sttFinal) {
-    return { status: "skipped", ref, sourceId: existing.id, title: existing.title, reason: sttFinal };
+    const title = await repairMetadata(existing, ref, loader);
+    return { status: "skipped", ref, sourceId: existing.id, title, reason: sttFinal };
   }
 
   const transcript = await loader.loadTranscript(ref);
@@ -97,7 +141,8 @@ export async function ingestSource(
 
   const unchanged = hashGate(existing, contentHash);
   if (existing && unchanged) {
-    return { status: "skipped", ref, sourceId: existing.id, title: existing.title, reason: unchanged };
+    const title = await repairMetadata(existing, ref, loader);
+    return { status: "skipped", ref, sourceId: existing.id, title, reason: unchanged };
   }
 
   // Do all remote work up front. If any of it throws, nothing below runs and no row changes.
@@ -148,9 +193,10 @@ export async function ingestSource(
       .onConflictDoUpdate({
         target: [sourceTable.kind, sourceTable.externalId],
         set: {
-          title: meta.title,
+          // A lookup outage during a transcript change must not undo a known title or author.
+          title: sql`case when excluded.title = excluded.external_id then ${sourceTable.title} else excluded.title end`,
           url: meta.url,
-          author: meta.author,
+          author: sql`coalesce(excluded.author, ${sourceTable.author})`,
           contentHash,
           metadata,
           ...creatorTag,

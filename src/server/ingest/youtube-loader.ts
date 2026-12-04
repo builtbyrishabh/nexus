@@ -1,5 +1,6 @@
 import { Innertube, Log } from "youtubei.js";
 import { YoutubeTranscript } from "youtube-transcript";
+import { z } from "zod";
 
 import { env } from "~/env";
 import type {
@@ -15,9 +16,7 @@ import {
   STT_PROVIDER,
   transcribeAudio,
 } from "~/server/ingest/stt";
-import { fetchSupadataCaptions } from "~/server/ingest/supadata";
-
-type OEmbed = { title?: string; author_name?: string };
+import { fetchSupadataCaptions, fetchSupadataMeta } from "~/server/ingest/supadata";
 
 type TranscriptEntry = { text: string; offset: number; duration: number };
 
@@ -84,50 +83,46 @@ export function toSeconds(transcript: TranscriptEntry[]): Segment[] {
   }));
 }
 
-type VideoMeta = { title: string; author?: string };
+type VideoMeta = Partial<Pick<SourceMeta, "title" | "author">>;
+
+const nonblank = z.string().trim().min(1);
+const oembedResponse = z.object({ title: nonblank.optional(), author_name: nonblank.optional() });
 
 /**
- * Resolve human-readable video metadata without an API key. oEmbed answers 401 for videos whose
- * owner disabled embedding, so fall back to the watch page's own title tags. The videoId is the
- * title only when both fail.
+ * Title and author, free when possible. oEmbed answers 401 for videos whose owner disabled
+ * embedding, so missing fields come from Supadata when configured (the hosted path: direct
+ * YouTube calls get bot-challenged on Vercel) or from Innertube locally.
  */
-async function fetchMeta(videoId: string): Promise<VideoMeta> {
-  const url = `https://www.youtube.com/watch?v=${videoId}`;
-  return (await oembedMeta(url)) ?? (await watchPageMeta(url)) ?? { title: videoId };
+async function fetchMeta(videoId: string, url: string): Promise<VideoMeta> {
+  const oembed = await oembedMeta(url);
+  if (oembed.title && oembed.author) return oembed;
+  const fallback = env.SUPADATA_API_KEY
+    ? await fetchSupadataMeta(videoId, env.SUPADATA_API_KEY)
+    : await innertubeMeta(videoId);
+  return { title: oembed.title ?? fallback?.title, author: oembed.author ?? fallback?.author };
 }
 
-async function oembedMeta(url: string): Promise<VideoMeta | undefined> {
+async function oembedMeta(url: string): Promise<VideoMeta> {
   try {
     const res = await fetch(
       `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`,
+      { signal: AbortSignal.timeout(10_000) },
     );
-    if (!res.ok) return undefined;
-    const data = (await res.json()) as OEmbed;
-    return data.title ? { title: data.title, author: data.author_name } : undefined;
+    if (!res.ok) return {};
+    const parsed = oembedResponse.safeParse(await res.json());
+    return parsed.success ? { title: parsed.data.title, author: parsed.data.author_name } : {};
   } catch {
-    return undefined;
+    return {};
   }
 }
 
-async function watchPageMeta(url: string): Promise<VideoMeta | undefined> {
+async function innertubeMeta(videoId: string): Promise<VideoMeta | undefined> {
   try {
-    const res = await fetch(url, { headers: { "accept-language": "en-US,en;q=0.9" } });
-    if (!res.ok) return undefined;
-    const page = await res.text();
-    const title = tagContent(page, /<meta name="title" content="([^"]*)"/);
-    if (!title) return undefined;
-    return { title, author: tagContent(page, /<link itemprop="name" content="([^"]*)"/) };
+    const { basic_info } = await (await getInnertube()).getBasicInfo(videoId);
+    return { title: basic_info.title || undefined, author: basic_info.author || undefined };
   } catch {
     return undefined;
   }
-}
-
-const ENTITIES: Record<string, string> = { amp: "&", quot: '"', "#39": "'", lt: "<", gt: ">" };
-
-/** First capture of `pattern`, with the HTML entities YouTube emits in attributes decoded. */
-function tagContent(page: string, pattern: RegExp): string | undefined {
-  const raw = pattern.exec(page)?.[1];
-  return raw?.replace(/&(amp|quot|#39|lt|gt);/g, (_, name: string) => ENTITIES[name]!) || undefined;
 }
 
 /** Only a playable video with no caption tracks may use paid speech-to-text. */
@@ -346,14 +341,16 @@ export const youtubeLoader: SourceLoader = {
     return sttTranscript(videoId);
   },
 
+  /** The videoId stands in as the title only when every lookup fails (see `hasPlaceholderMeta`). */
   async loadMeta(ref): Promise<SourceMeta> {
     const videoId = toVideoId(ref.externalId);
-    const meta = await fetchMeta(videoId);
+    const url = `https://www.youtube.com/watch?v=${videoId}`;
+    const meta = await fetchMeta(videoId, url);
     return {
       kind: "youtube_video",
       externalId: videoId,
-      title: meta.title,
-      url: `https://www.youtube.com/watch?v=${videoId}`,
+      title: meta.title ?? videoId,
+      url,
       author: meta.author,
     };
   },
