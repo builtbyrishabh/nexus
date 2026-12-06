@@ -4,8 +4,9 @@
  * o64cI6tebnU) and Hassi Nazir (Smile Match Dentistry; uaLNfijnp-8). Every case was checked
  * against the indexed transcripts. Four kinds of case:
  *
- * - answerable: the catalog covers it. `expectedEvidence` names the transcript moments that hold
- *   the answer, found by reading the transcripts rather than the retriever's output.
+ * - answerable: the catalog covers it. `expectedEvidence` names transcript moments that hold the
+ *   answer. Candidates came from keyword search and `retrieve()`, then each chunk was read to
+ *   confirm it. Moments neither surfaced may be missing, so use recall to compare runs.
  * - two-video: the answer needs evidence from both episodes.
  * - follow-up: `history` holds an earlier turn and the query only makes sense with it.
  * - refusal (`expectRefusal`): the catalog does not cover it. Near-misses ask for a detail next to
@@ -201,8 +202,8 @@ export const GOLDEN_SET: GoldenCase[] = [
     note: "Stop wasting the two four-hour chunks around a 9-to-5; that's where you get ahead.",
   },
   {
-    id: "four-four-four-split",
-    query: "What is Alex's 4-4-4 split for running a business?",
+    id: "three-work-blocks",
+    query: "How does Alex split his day when he runs a business full-time?",
     expectedEvidence: [{ videoId: FIRST_100K, startSec: 295 }],
     note: "Three 4-hour chunks: promotion first, then delivery, then building the future.",
   },
@@ -229,7 +230,8 @@ export const GOLDEN_SET: GoldenCase[] = [
     id: "two-video-vsl",
     query: "What did Alex want the VSLs to do for Keys Roofing and for Smile Match Dentistry?",
     expectedEvidence: [
-      { videoId: ROOFING, startSec: 454 },
+      { videoId: ROOFING, startSec: 367 },
+      { videoId: ROOFING, startSec: 494 },
       { videoId: DENTAL, startSec: 1133 },
     ],
     note: "Roofing: one VSL for the door-to-door rep's first sale, one before Amanda's onboarding call. Dental: patients watch a short VSL in the office before the consult.",

@@ -62,9 +62,12 @@ export function citationIds(text: string): string[] {
   );
 }
 
-const strayCitation = new RegExp(`cite:|${UUID}`);
+const strayCitation = /cite:|\b[0-9a-f]{8}\b/;
 
-/** True when a `cite:` or evidence UUID survives outside every marker, so the UI would show it raw. */
+/**
+ * True when citation text survives outside every marker, so the UI would show it raw: a `cite:`, a
+ * full evidence UUID, or the 8-character prefix the model sometimes shortens one to.
+ */
 export function hasMalformedCitation(text: string): boolean {
   return strayCitation.test(replaceCitations(text, () => ""));
 }

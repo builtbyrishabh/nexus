@@ -45,5 +45,6 @@ describe("hasMalformedCitation", () => {
   it("flags an evidence ID or cite: prefix outside a marker", () => {
     expect(hasMalformedCitation(`Broken (${A}).`)).toBe(true);
     expect(hasMalformedCitation("Broken cite: here.")).toBe(true);
+    expect(hasMalformedCitation("Shortened [4390c134, 3d0753bc].")).toBe(true);
   });
 });
