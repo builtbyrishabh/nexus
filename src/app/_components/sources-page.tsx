@@ -32,6 +32,7 @@ import {
   importStatusLabel,
   isActiveImport,
 } from "~/app/_components/source-view";
+import { isSecureYouTubeVideoUrl } from "~/lib/youtube-url";
 import { api, type RouterOutputs } from "~/trpc/react";
 
 type ImportPreview = RouterOutputs["imports"]["preview"];
@@ -302,16 +303,18 @@ export function SourcesPage() {
                             {source.isPublic ? " · Public library" : ""}
                           </p>
                         </div>
-                        <Button asChild variant="ghost" size="icon-sm">
-                          <a
-                            href={source.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            aria-label={`Open ${source.title}`}
-                          >
-                            <ExternalLink />
-                          </a>
-                        </Button>
+                        {isSecureYouTubeVideoUrl(source.url) && (
+                          <Button asChild variant="ghost" size="icon-sm">
+                            <a
+                              href={source.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label={`Open ${source.title}`}
+                            >
+                              <ExternalLink />
+                            </a>
+                          </Button>
+                        )}
                         {!source.isPublic && (
                           <AlertDialog>
                             <AlertDialogTrigger asChild>

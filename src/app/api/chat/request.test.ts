@@ -98,6 +98,13 @@ describe("parseChatRequest", () => {
     expect(result.ok).toBe(true);
   });
 
+  it.each([
+    { ...userMessage, id: "x".repeat(129) },
+    { ...userMessage, parts: Array.from({ length: 33 }, () => userMessage.parts[0]) },
+  ])("rejects excessive message IDs and part counts", (message) => {
+    expect(parseChatRequest({ message, threadId }).ok).toBe(false);
+  });
+
   it("rejects client-authored tool parts", async () => {
     const result = await parseChatRequest({
       message: {

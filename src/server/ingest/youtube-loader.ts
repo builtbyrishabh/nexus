@@ -5,6 +5,7 @@ import { Innertube, Log } from "youtubei.js";
 import { YoutubeTranscript } from "youtube-transcript";
 
 import { env } from "~/env";
+import { parseYouTubeUrl, YOUTUBE_VIDEO_ID, youTubeVideoId } from "~/lib/youtube-url";
 import type {
   ChannelScope,
   Segment,
@@ -32,33 +33,10 @@ type TranscriptEntry = { text: string; offset: number; duration: number };
 export function toVideoId(input: string): string {
   const raw = input.trim();
 
-  // Bare video ID (YouTube IDs are 11 chars of the URL-safe base64 alphabet).
-  if (/^[A-Za-z0-9_-]{11}$/.test(raw)) return raw;
-
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw new Error(`Not a YouTube video ID or URL: ${input}`);
-  }
-
-  const host = url.hostname.replace(/^www\./, "");
-  const isId = (v: string | null | undefined): v is string =>
-    !!v && /^[A-Za-z0-9_-]{11}$/.test(v);
-
-  if (host === "youtu.be") {
-    const id = url.pathname.slice(1).split("/")[0];
-    if (isId(id)) return id;
-  } else if (host === "youtube.com" || host === "m.youtube.com") {
-    const v = url.searchParams.get("v");
-    if (isId(v)) return v;
-    // /embed/<id>, /shorts/<id>, /live/<id>, /v/<id>
-    const m = /^\/(?:embed|shorts|live|v)\/([A-Za-z0-9_-]{11})/.exec(
-      url.pathname,
-    );
-    if (isId(m?.[1])) return m[1];
-  }
-
+  if (YOUTUBE_VIDEO_ID.test(raw)) return raw;
+  const url = parseYouTubeUrl(raw);
+  const id = url && youTubeVideoId(url);
+  if (id) return id;
   throw new Error(`Could not extract a YouTube video ID from: ${input}`);
 }
 

@@ -33,19 +33,53 @@ const threads = await import("~/server/chat/threads");
 describe("chat threads", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("exports the ownership guard used by the chat route", async () => {
-    mocks.memory.getThreadById.mockResolvedValue({
+  it("rejects another user's legacy thread before reading or changing it", async () => {
+    mocks.memory.getThreadById.mockImplementation(async ({ threadId }) => threadId === "thread-1" ? {
       id: "thread-1",
       resourceId: "another-user",
-    });
+    } : null);
 
-    const assertThreadOwner = threads.assertThreadOwner as (
-      threadId: string,
-      userId: string,
-    ) => Promise<unknown>;
-    await expect(assertThreadOwner("thread-1", "user-1")).rejects.toMatchObject<
-      Partial<TRPCError>
-    >({ code: "NOT_FOUND" });
+    const notFound = { code: "NOT_FOUND" } satisfies Partial<TRPCError>;
+    await expect(threads.resolveChatThreadId("thread-1", "user-1")).rejects.toMatchObject(notFound);
+    await expect(threads.loadThreadMessages("thread-1", "user-1")).rejects.toMatchObject(notFound);
+    await expect(threads.renameThread("thread-1", "user-1", "name")).rejects.toMatchObject(notFound);
+    await expect(threads.deleteThread("thread-1", "user-1")).rejects.toMatchObject(notFound);
+    expect(mocks.memory.recall).not.toHaveBeenCalled();
+    expect(mocks.memory.updateThread).not.toHaveBeenCalled();
+    expect(mocks.memory.deleteThread).not.toHaveBeenCalled();
+  });
+
+  it("isolates new threads and messages when two users use the same client IDs", async () => {
+    mocks.memory.getThreadById.mockResolvedValue(null);
+
+    const [threadA, threadB] = await Promise.all([
+      threads.resolveChatThreadId("thread-1", "user-1"),
+      threads.resolveChatThreadId("thread-1", "user-2"),
+    ]);
+    expect(threadA).not.toBe(threadB);
+    expect(threads.messageStorageId("user-1", "thread-1", "message-1")).not.toBe(
+      threads.messageStorageId("user-2", "thread-1", "message-1"),
+    );
+  });
+
+  it("returns public IDs for new threads and their user messages", async () => {
+    const thread = {
+      id: "nexus:user-1:thread-1",
+      resourceId: "user-1",
+      title: "Chat",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    mocks.memory.listThreads.mockResolvedValue({ threads: [thread] });
+    mocks.memory.getThreadById.mockResolvedValue(thread);
+    mocks.memory.recall.mockResolvedValue({ messages: [] });
+    mocks.toAISdkMessages.mockReturnValue([
+      { id: "nexus:user-1:thread-1:message-1", role: "user", parts: [] },
+    ]);
+
+    await expect(threads.listUserThreads("user-1")).resolves.toMatchObject([{ id: "thread-1" }]);
+    await expect(threads.loadThreadMessages("thread-1", "user-1")).resolves.toMatchObject([{ id: "message-1" }]);
+    expect(mocks.memory.recall).toHaveBeenCalledWith({ threadId: thread.id, resourceId: "user-1", perPage: false });
   });
 
   it("loads native AI SDK v7 messages through the shared memory instance", async () => {
@@ -63,10 +97,10 @@ describe("chat threads", () => {
         ],
       },
     ];
-    mocks.memory.getThreadById.mockResolvedValue({
+    mocks.memory.getThreadById.mockImplementation(async ({ threadId }) => threadId === "thread-1" ? {
       id: "thread-1",
       resourceId: "user-1",
-    });
+    } : null);
     mocks.memory.recall.mockResolvedValue({ messages: storedMessages });
     mocks.toAISdkMessages.mockReturnValue(uiMessages);
 
