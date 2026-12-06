@@ -210,6 +210,9 @@ describe("citationsMatchEvidence", () => {
   it("accepts the bare evidence ID the UI also renders", () => {
     expect(citationsMatchEvidence(`Grounded [${id}].`, [citation])).toBe(true);
     expect(citationsMatchEvidence("No citation.", [citation])).toBe(true);
+    expect(
+      citationsMatchEvidence(`Mixed [${id}, cite:unknown].`, [citation]),
+    ).toBe(false);
     expect(citationsMatchEvidence("Stray cite: marker.", [citation])).toBe(false);
   });
 });
