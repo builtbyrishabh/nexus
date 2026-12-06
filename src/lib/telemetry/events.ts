@@ -76,10 +76,45 @@ export function allowedProperties<E extends ProductEvent>(
   return parsed.success ? parsed.data : null;
 }
 
-/** Deployment tags stamped on every client and server event, exceptions included. */
-export const deploymentProperties = {
+/**
+ * Drizzle appends bound values to its error messages (`params: …`) and the AI SDK appends model
+ * output (`Text: …`, `Value: …`, `Invalid response data: …`). Keep the label, drop what follows.
+ */
+const errorPayload = /\b(params|Text|Value|Invalid response data): [\s\S]*/;
+
+/** PostHog's exception chain, causes included, with payloads cut from each message. */
+const redactedExceptions = z
+  .array(
+    z
+      .object({
+        value: z
+          .string()
+          .transform((message) => message.replace(errorPayload, "$1: [redacted]"))
+          .optional(),
+      })
+      .passthrough(),
+  )
+  .catch([]);
+
+const deploymentProperties = {
   environment: env.NEXT_PUBLIC_VERCEL_ENV,
   ...(env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA && {
     release: env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA,
   }),
 };
+
+/**
+ * The last stop for every client and server event, exceptions included: both SDKs run it as their
+ * before-send hook. Tags the deployment and redacts exception messages.
+ */
+export function outgoingProperties(
+  properties: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    ...properties,
+    ...("$exception_list" in properties && {
+      $exception_list: redactedExceptions.parse(properties.$exception_list),
+    }),
+    ...deploymentProperties,
+  };
+}

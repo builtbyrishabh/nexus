@@ -1,6 +1,8 @@
+import { DrizzleQueryError } from "drizzle-orm/errors";
+import { JSONParseError } from "ai";
 import { describe, expect, it } from "vitest";
 
-import { allowedProperties } from "~/lib/telemetry/events";
+import { allowedProperties, outgoingProperties } from "~/lib/telemetry/events";
 
 describe("allowedProperties", () => {
   it("strips anything outside an event's allowlist", () => {
@@ -26,5 +28,30 @@ describe("allowedProperties", () => {
         time_to_first_text_ms: null,
       }),
     ).toBeNull();
+  });
+});
+
+describe("outgoingProperties", () => {
+  it("redacts payloads that libraries embed in exception messages", () => {
+    const secret = "What does the creator\nsay about pricing?";
+    const parse = new JSONParseError({ text: secret, cause: new Error("bad") });
+    const query = new DrizzleQueryError("insert into t values ($1)", [secret]);
+
+    const { $exception_list } = outgoingProperties({
+      $exception_list: [
+        { type: "Error", value: query.message },
+        { type: "AI_JSONParseError", value: parse.message },
+        { type: "Error", value: "Connection refused" },
+      ],
+    });
+
+    expect($exception_list).toEqual([
+      {
+        type: "Error",
+        value: "Failed query: insert into t values ($1)\nparams: [redacted]",
+      },
+      { type: "AI_JSONParseError", value: "JSON parsing failed: Text: [redacted]" },
+      { type: "Error", value: "Connection refused" },
+    ]);
   });
 });

@@ -1,3 +1,4 @@
+import type { PostHogOptions } from "posthog-node";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -7,6 +8,7 @@ const mocks = vi.hoisted(() => ({
     NEXT_PUBLIC_VERCEL_ENV: "preview",
     NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA: "abc123",
   },
+  options: undefined as PostHogOptions | undefined,
   capture: vi.fn(),
   captureException: vi.fn(),
 }));
@@ -14,6 +16,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("~/env", () => ({ env: mocks.env }));
 vi.mock("posthog-node", () => ({
   PostHog: class {
+    constructor(_key: string, options: PostHogOptions) {
+      mocks.options = options;
+    }
     capture = mocks.capture;
     captureException = mocks.captureException;
   },
@@ -30,7 +35,7 @@ describe("server telemetry", () => {
     mocks.env.NEXT_PUBLIC_POSTHOG_KEY = "phc_test";
   });
 
-  it("sends allowlisted properties tagged with the deployment", async () => {
+  it("sends only allowlisted properties", async () => {
     const { captureServerEvent } = await loadTelemetry();
 
     captureServerEvent("user_1", "import_completed", {
@@ -46,6 +51,24 @@ describe("server telemetry", () => {
         import_id: "import-1",
         indexed: 2,
         failed: 1,
+      },
+    });
+  });
+
+  it("tags and redacts every event in the SDK's before-send hook", async () => {
+    await loadTelemetry();
+
+    expect(mocks.options?.beforeSend).toBeTypeOf("function");
+    const [beforeSend] = [mocks.options?.beforeSend ?? []].flat();
+    expect(
+      beforeSend?.({
+        event: "$exception",
+        properties: { $exception_list: [{ value: "Failed query\nparams: secret" }] },
+      }),
+    ).toEqual({
+      event: "$exception",
+      properties: {
+        $exception_list: [{ value: "Failed query\nparams: [redacted]" }],
         environment: "preview",
         release: "abc123",
       },

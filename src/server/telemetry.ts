@@ -6,7 +6,7 @@ import { PostHog } from "posthog-node";
 import { env } from "~/env";
 import {
   allowedProperties,
-  deploymentProperties,
+  outgoingProperties,
   type ProductEventProperties,
   type ServerEvent,
 } from "~/lib/telemetry/events";
@@ -20,6 +20,10 @@ const posthog = env.NEXT_PUBLIC_POSTHOG_KEY
   ? new PostHog(env.NEXT_PUBLIC_POSTHOG_KEY, {
       host: env.NEXT_PUBLIC_POSTHOG_HOST,
       waitUntil: after,
+      beforeSend: (event) => ({
+        ...event,
+        properties: outgoingProperties(event.properties),
+      }),
     })
   : null;
 
@@ -39,11 +43,7 @@ export function captureServerEvent<E extends ServerEvent>(
     return;
   }
   try {
-    posthog.capture({
-      distinctId,
-      event,
-      properties: { ...allowed, ...deploymentProperties },
-    });
+    posthog.capture({ distinctId, event, properties: allowed });
   } catch (error) {
     console.error(`[telemetry] failed to capture ${event}`, error);
   }
@@ -68,7 +68,7 @@ export function captureServerException(
   try {
     posthog.captureException(error, {
       distinctId,
-      properties: { source, ...context, ...deploymentProperties },
+      properties: { source, ...context },
     });
   } catch (captureError) {
     console.error("[telemetry] failed to capture an exception", captureError);

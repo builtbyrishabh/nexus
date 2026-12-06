@@ -1,7 +1,7 @@
 import posthog from "posthog-js";
 
 import { env } from "~/env";
-import { deploymentProperties } from "~/lib/telemetry/events";
+import { outgoingProperties } from "~/lib/telemetry/events";
 
 // Product analytics, error tracking, and Web Vitals. Without a project key nothing loads and every
 // `track()` call is a no-op.
@@ -23,11 +23,8 @@ if (env.NEXT_PUBLIC_POSTHOG_KEY) {
     custom_personal_data_properties: ["q"],
     // Lets the server attach request errors to this browser's person and session.
     tracing_headers: [window.location.hostname],
-    // Applied per event rather than `register()`ed, so `reset()` on sign-out can't drop them.
+    // Tags are applied per event, not `register()`ed, so `reset()` on sign-out can't drop them.
     before_send: (event) =>
-      event && {
-        ...event,
-        properties: { ...event.properties, ...deploymentProperties },
-      },
+      event && { ...event, properties: outgoingProperties(event.properties) },
   });
 }
