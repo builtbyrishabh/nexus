@@ -12,7 +12,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   AlertDialog,
@@ -37,7 +37,7 @@ import { api, type RouterOutputs } from "~/trpc/react";
 type ImportPreview = RouterOutputs["imports"]["preview"];
 
 /** User-owned source library plus the durable YouTube import workflow. */
-export function SourcesPage({ children }: { children: ReactNode }) {
+export function SourcesPage() {
   const utils = api.useUtils();
   const [scope, setScope] = useState("");
   const [preview, setPreview] = useState<ImportPreview | null>(null);
@@ -146,7 +146,13 @@ export function SourcesPage({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-5xl px-4 py-8 md:px-8 md:py-10">
-        {children}
+        <div className="mb-8">
+          <h1 className="text-3xl font-semibold tracking-tight">Sources</h1>
+          <p className="mt-2 max-w-2xl text-muted-foreground">
+            Add YouTube creators to your library, follow import progress, and manage
+            what Nexus can use in answers.
+          </p>
+        </div>
 
         <section className="rounded-2xl border bg-card p-5 shadow-sm md:p-6">
           <div className="mb-4 flex items-start gap-3">

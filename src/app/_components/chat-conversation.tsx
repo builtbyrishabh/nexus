@@ -3,7 +3,7 @@
 import { useChat } from "@ai-sdk/react";
 import { Check, Copy, RotateCcw } from "lucide-react";
 import { DefaultChatTransport, type UIMessage } from "ai";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   CitedAnswer,
@@ -11,6 +11,7 @@ import {
   copyableAnswerText,
   textOf,
 } from "~/app/_components/answer";
+import { takeChatSeed } from "~/app/_components/chat-seed";
 import { PromptBox } from "~/app/_components/prompt-box";
 import {
   Conversation,
@@ -26,15 +27,27 @@ import {
 import { api } from "~/trpc/react";
 import { CHAT_LENGTH_ERROR, CHAT_QUOTA_ERROR } from "~/lib/chat-limits";
 
-/** One live AI SDK conversation, keyed by its persisted Mastra thread. */
-export default function ChatConversation({
+/** The chunk and the saved history can load in parallel. */
+export function ChatConversation({
   threadId,
   initialMessages,
-  seed,
+  loading,
+}: {
+  threadId: string;
+  initialMessages: UIMessage[] | null;
+  loading: ReactNode;
+}) {
+  if (initialMessages === null) return loading;
+  return <LiveChatConversation threadId={threadId} initialMessages={initialMessages} />;
+}
+
+/** One live AI SDK conversation, keyed by its persisted Mastra thread. */
+function LiveChatConversation({
+  threadId,
+  initialMessages,
 }: {
   threadId: string;
   initialMessages: UIMessage[];
-  seed?: string | null;
 }) {
   const utils = api.useUtils();
   const hadHistoryRef = useRef(initialMessages.length > 0);
@@ -67,19 +80,15 @@ export default function ChatConversation({
     },
   });
 
-  const sentSeedRef = useRef(false);
   const knownError = error
     ? [CHAT_QUOTA_ERROR, CHAT_LENGTH_ERROR].find((message) =>
         error.message.includes(message),
       )
     : undefined;
   useEffect(() => {
-    if (sentSeedRef.current || !seed || initialMessages.length > 0) return;
-    sentSeedRef.current = true;
-    void sendMessage({ text: seed });
-    // The seed belongs to this mounted thread and must be sent once.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threadId]);
+    const seed = takeChatSeed(threadId);
+    if (seed && initialMessages.length === 0) void sendMessage({ text: seed });
+  }, [initialMessages.length, sendMessage, threadId]);
 
   useEffect(
     () => () => {
