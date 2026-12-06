@@ -33,9 +33,12 @@ export type CatalogSearchResult = z.infer<typeof catalogSearchResultSchema>;
  */
 const CITED_ID = String.raw`(?:cite:)?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?<=cite:)[^\]\s,]+)`;
 const citedId = new RegExp(CITED_ID, "g");
-/** One inline marker with its leading whitespace: `[cite:a]`, `[a]`, or `[a, cite:b]`. */
+/**
+ * One inline marker with its leading whitespace: `[cite:a]`, `[a]`, or `[a, cite:b]`. A bracket
+ * followed by `(` is a Markdown link, not a marker.
+ */
 const citationMarker = new RegExp(
-  String.raw`\s*\[${CITED_ID}(?:,\s*${CITED_ID})*\]`,
+  String.raw`\s*\[${CITED_ID}(?:,\s*${CITED_ID})*\](?!\()`,
   "g",
 );
 
@@ -61,6 +64,14 @@ export function citationIds(text: string): string[] {
   );
 }
 
+const WRITTEN_ID = String.raw`[0-9a-f]{8}(?:-[0-9a-f]+)*`;
+const writtenId = new RegExp(String.raw`\b${WRITTEN_ID}\b`, "g");
+/** Brackets that hold nothing but a list of IDs, however the model wrote them. */
+const writtenMarker = new RegExp(
+  String.raw`\[(?:cite:)?${WRITTEN_ID}(?:,\s*(?:cite:)?${WRITTEN_ID})*\](?!\()`,
+  "g",
+);
+
 /**
  * Restore bracketed evidence IDs the model miscopied: shortened to their first eight characters
  * (`[459bbd2d]`), or with the end of another ID. Only an ID whose first eight characters match
@@ -72,8 +83,8 @@ export function expandCitationIds(
   evidenceIds: Iterable<string>,
 ): string {
   const ids = new Set(evidenceIds);
-  return text.replace(/\[[^[\]]*\]/g, (brackets) =>
-    brackets.replace(/\b[0-9a-f]{8}(?:-[0-9a-f]+)*\b/g, (written) => {
+  return text.replace(writtenMarker, (marker) =>
+    marker.replace(writtenId, (written) => {
       if (ids.has(written)) return written;
       const matches = [...ids].filter((id) =>
         id.startsWith(written.slice(0, 8)),
