@@ -5,7 +5,7 @@ import { TRPCError } from "@trpc/server";
 import { createUIMessageStreamResponse } from "ai";
 
 import { parseChatRequest } from "~/app/api/chat/request";
-import { CHAT_QUOTA_ERROR } from "~/lib/chat-limits";
+import { CHAT_QUOTA_ERROR, CHAT_THREAD_ID_HEADER } from "~/lib/chat-limits";
 import { messageStorageId, resolveChatThreadId } from "~/server/chat/threads";
 import {
   loadSourceLibrary,
@@ -51,7 +51,7 @@ export async function POST(req: Request) {
     agentId: "nexus",
     version: "v7",
     params: {
-      messages: [{ ...message, id: messageStorageId(userId, threadId, message.id) }],
+      messages: [{ ...message, id: messageStorageId(userId, storageThreadId, message.id) }],
       memory: { thread: storageThreadId, resource: userId },
       requestContext,
       maxSteps: NEXUS_MAX_STEPS,
@@ -59,5 +59,8 @@ export async function POST(req: Request) {
     },
   });
 
-  return createUIMessageStreamResponse({ stream });
+  return createUIMessageStreamResponse({
+    stream,
+    headers: { [CHAT_THREAD_ID_HEADER]: storageThreadId },
+  });
 }

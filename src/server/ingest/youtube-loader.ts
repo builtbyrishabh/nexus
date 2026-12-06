@@ -5,7 +5,7 @@ import { Innertube, Log } from "youtubei.js";
 import { YoutubeTranscript } from "youtube-transcript";
 
 import { env } from "~/env";
-import { parseYouTubeUrl, YOUTUBE_VIDEO_ID, youTubeVideoId } from "~/lib/youtube-url";
+import { parseYouTubeScope } from "~/lib/youtube-url";
 import type {
   ChannelScope,
   Segment,
@@ -31,12 +31,8 @@ type TranscriptEntry = { text: string; offset: number; duration: number };
  * that isn't recognizably a YouTube video is rejected here rather than silently persisted.
  */
 export function toVideoId(input: string): string {
-  const raw = input.trim();
-
-  if (YOUTUBE_VIDEO_ID.test(raw)) return raw;
-  const url = parseYouTubeUrl(raw);
-  const id = url && youTubeVideoId(url);
-  if (id) return id;
+  const scope = parseYouTubeScope(input);
+  if (scope?.kind === "video") return scope.id;
   throw new Error(`Could not extract a YouTube video ID from: ${input}`);
 }
 
@@ -250,38 +246,22 @@ function getInnertube(): Promise<Innertube> {
   return innertube;
 }
 
-/**
- * Turn a channel scope into a UC channel id, letting youtubei.js do the recognising:
- * a video (id/URL) resolves to its owner via `getBasicInfo`; a handle or channel URL goes
- * through YouTube's own `resolveURL`; anything else is taken as a channel id and validated by
- * `getChannel`. No hand-written channel-id parsing.
- */
-async function resolveChannelId(scope: ChannelScope): Promise<string> {
+/** Resolve a video to its owner and a handle or channel URL to YouTube's channel ID. */
+async function resolveChannelId(input: ChannelScope): Promise<string> {
+  const scope = parseYouTubeScope(input);
+  if (!scope) throw new Error("Enter a YouTube channel URL, @handle, channel ID, or video.");
+  if (scope.kind === "channel-id") return scope.id;
   const yt = await getInnertube();
-  const raw = scope.trim();
-
-  let videoId: string | undefined;
-  try {
-    videoId = toVideoId(raw);
-  } catch {
-    /* not a video — fall through */
-  }
-  if (videoId) {
-    const owner = (await yt.getBasicInfo(videoId)).basic_info.channel_id;
-    if (!owner) throw new Error(`Could not resolve the channel of video ${videoId}`);
+  if (scope.kind === "video") {
+    const owner = (await yt.getBasicInfo(scope.id)).basic_info.channel_id;
+    if (!owner) throw new Error(`Could not resolve the channel of video ${scope.id}`);
     return owner;
   }
-
-  if (raw.startsWith("@") || /^https?:\/\//.test(raw)) {
-    const url = raw.startsWith("@") ? `https://www.youtube.com/${raw}` : raw;
-    const browseId = (await yt.resolveURL(url)).payload?.browseId as
-      | string
-      | undefined;
-    if (!browseId) throw new Error(`Not a YouTube channel: ${scope}`);
-    return browseId;
+  const browseId = (await yt.resolveURL(scope.url.href)).payload?.browseId;
+  if (typeof browseId !== "string" || !browseId) {
+    throw new Error(`Not a YouTube channel: ${input}`);
   }
-
-  return raw;
+  return browseId;
 }
 
 /** The slice of youtubei.js's Channel / continuation objects that paging needs. */
@@ -349,8 +329,8 @@ async function* discoverVideos(
 async function loadChannel(
   scope: ChannelScope,
 ): Promise<{ channelId: string; channel: YouTubeChannel }> {
-  const yt = await getInnertube();
   const channelId = await resolveChannelId(scope);
+  const yt = await getInnertube();
   return { channelId, channel: await yt.getChannel(channelId) };
 }
 

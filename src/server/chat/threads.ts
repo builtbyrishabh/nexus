@@ -1,21 +1,22 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
 import { toAISdkMessages } from "@mastra/ai-sdk/ui";
 import { TRPCError } from "@trpc/server";
 import type { UIMessage } from "ai";
 
 import { nexusMemory } from "~/server/mastra";
 
-const threadPrefix = (userId: string) => `nexus:${userId}:`;
-
-// Mastra upserts threads by ID, so concurrent first turns must use separate storage keys per user.
-function threadStorageId(userId: string, threadId: string) {
-  return `${threadPrefix(userId)}${threadId}`;
+// Scope new threads before Mastra's upsert and keep a UUID that older releases can open.
+function scopedThreadUuid(userId: string, draftId: string): string {
+  const hash = createHash("sha256").update(JSON.stringify([userId, draftId])).digest("hex");
+  const variant = ((Number.parseInt(hash.slice(16, 17), 16) & 3) | 8).toString(16);
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-${variant}${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
 
 // Mastra also upserts messages by ID. Scope client IDs to the owning user's thread.
 export function messageStorageId(userId: string, threadId: string, messageId: string) {
-  return `${threadStorageId(userId, threadId)}:${messageId}`;
+  return `nexus:${userId}:${threadId}:${messageId}`;
 }
 
 export type ThreadSummary = {
@@ -31,21 +32,19 @@ export async function listUserThreads(userId: string): Promise<ThreadSummary[]> 
     orderBy: { field: "updatedAt", direction: "DESC" },
     perPage: 100,
   });
-  const prefix = threadPrefix(userId);
   return threads.map((thread) => ({
-    id: thread.id.startsWith(prefix) ? thread.id.slice(prefix.length) : thread.id,
+    id: thread.id,
     title: thread.title?.trim() ? thread.title : "New chat",
     createdAt: thread.createdAt,
     updatedAt: thread.updatedAt,
   }));
 }
 
-/** Reject an existing thread owned by another user; a new client-minted thread is allowed. */
+/** Accept an owned persisted ID or resolve a draft UUID in the caller's namespace. */
 async function findOwnedThread(threadId: string, userId: string) {
   const thread =
-    (await nexusMemory.getThreadById({
-      threadId: threadStorageId(userId, threadId),
-    })) ?? (await nexusMemory.getThreadById({ threadId })); // Existing chats used bare UUIDs.
+    (await nexusMemory.getThreadById({ threadId })) ??
+    (await nexusMemory.getThreadById({ threadId: scopedThreadUuid(userId, threadId) }));
   if (!thread) return null;
   if (thread.resourceId !== userId) {
     throw new TRPCError({ code: "NOT_FOUND" });
@@ -53,8 +52,9 @@ async function findOwnedThread(threadId: string, userId: string) {
   return thread;
 }
 
-export async function resolveChatThreadId(threadId: string, userId: string) {
-  return (await findOwnedThread(threadId, userId))?.id ?? threadStorageId(userId, threadId);
+/** Reuse an owned thread or derive a storage UUID for the draft's first turn. */
+export async function resolveChatThreadId(threadId: string, userId: string): Promise<string> {
+  return (await findOwnedThread(threadId, userId))?.id ?? scopedThreadUuid(userId, threadId);
 }
 
 /** Load the native persisted message parts used by AI SDK `useChat`. */
@@ -71,7 +71,7 @@ export async function loadThreadMessages(
     perPage: false,
   });
 
-  const prefix = messageStorageId(userId, threadId, "");
+  const prefix = messageStorageId(userId, thread.id, "");
   return toAISdkMessages(messages, { version: "v7" })
     .filter((message) => message.role === "user" || message.role === "assistant")
     .map((message) =>

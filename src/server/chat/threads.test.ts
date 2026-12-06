@@ -62,9 +62,9 @@ describe("chat threads", () => {
     );
   });
 
-  it("returns public IDs for new threads and their user messages", async () => {
+  it("lists a persisted UUID that main can look up and restores public message IDs", async () => {
     const thread = {
-      id: "nexus:user-1:thread-1",
+      id: "c778735c-09fa-8ead-a2c1-4643fa058bc0",
       resourceId: "user-1",
       title: "Chat",
       createdAt: new Date(),
@@ -74,11 +74,11 @@ describe("chat threads", () => {
     mocks.memory.getThreadById.mockResolvedValue(thread);
     mocks.memory.recall.mockResolvedValue({ messages: [] });
     mocks.toAISdkMessages.mockReturnValue([
-      { id: "nexus:user-1:thread-1:message-1", role: "user", parts: [] },
+      { id: `nexus:user-1:${thread.id}:message-1`, role: "user", parts: [] },
     ]);
 
-    await expect(threads.listUserThreads("user-1")).resolves.toMatchObject([{ id: "thread-1" }]);
-    await expect(threads.loadThreadMessages("thread-1", "user-1")).resolves.toMatchObject([{ id: "message-1" }]);
+    await expect(threads.listUserThreads("user-1")).resolves.toMatchObject([{ id: thread.id }]);
+    await expect(threads.loadThreadMessages(thread.id, "user-1")).resolves.toMatchObject([{ id: "message-1" }]);
     expect(mocks.memory.recall).toHaveBeenCalledWith({ threadId: thread.id, resourceId: "user-1", perPage: false });
   });
 

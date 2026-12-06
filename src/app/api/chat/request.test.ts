@@ -11,8 +11,8 @@ const userMessage = {
 };
 
 describe("parseChatRequest", () => {
-  it("preserves the latest native user message", async () => {
-    const result = await parseChatRequest({ message: userMessage, threadId });
+  it("preserves the latest native user message", () => {
+    const result = parseChatRequest({ message: userMessage, threadId });
 
     expect(result).toEqual({
       ok: true,
@@ -20,8 +20,8 @@ describe("parseChatRequest", () => {
     });
   });
 
-  it("ignores unknown transport envelope keys", async () => {
-    const result = await parseChatRequest({
+  it("ignores unknown transport envelope keys", () => {
+    const result = parseChatRequest({
       message: userMessage,
       threadId,
       trigger: "submit-message",
@@ -31,15 +31,15 @@ describe("parseChatRequest", () => {
     expect(result.ok).toBe(true);
   });
 
-  it("rejects a missing or invalid thread id", async () => {
-    expect((await parseChatRequest({ message: userMessage })).ok).toBe(false);
+  it("rejects a missing or invalid thread id", () => {
+    expect(parseChatRequest({ message: userMessage }).ok).toBe(false);
     expect(
-      (await parseChatRequest({ message: userMessage, threadId: "not-a-uuid" })).ok,
+      parseChatRequest({ message: userMessage, threadId: "not-a-uuid" }).ok,
     ).toBe(false);
   });
 
-  it("rejects assistant messages", async () => {
-    const result = await parseChatRequest({
+  it("rejects assistant messages", () => {
+    const result = parseChatRequest({
       message: { ...userMessage, role: "assistant" },
       threadId,
     });
@@ -47,8 +47,8 @@ describe("parseChatRequest", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("rejects messages without non-empty text", async () => {
-    const result = await parseChatRequest({
+  it("rejects messages without non-empty text", () => {
+    const result = parseChatRequest({
       message: { ...userMessage, parts: [{ type: "text", text: "   " }] },
       threadId,
     });
@@ -56,8 +56,8 @@ describe("parseChatRequest", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("rejects malformed UI message parts", async () => {
-    const result = await parseChatRequest({
+  it("rejects malformed UI message parts", () => {
+    const result = parseChatRequest({
       message: { ...userMessage, parts: [{ type: "text", text: 42 }] },
       threadId,
     });
@@ -65,8 +65,8 @@ describe("parseChatRequest", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("caps the combined length of multipart text messages", async () => {
-    const result = await parseChatRequest({
+  it("caps the combined length of multipart text messages", () => {
+    const result = parseChatRequest({
       message: {
         ...userMessage,
         parts: [
@@ -83,8 +83,8 @@ describe("parseChatRequest", () => {
     });
   });
 
-  it("accepts multipart text at the exact length limit", async () => {
-    const result = await parseChatRequest({
+  it("accepts multipart text at the exact length limit", () => {
+    const result = parseChatRequest({
       message: {
         ...userMessage,
         parts: [
@@ -105,8 +105,8 @@ describe("parseChatRequest", () => {
     expect(parseChatRequest({ message, threadId }).ok).toBe(false);
   });
 
-  it("rejects client-authored tool parts", async () => {
-    const result = await parseChatRequest({
+  it("rejects client-authored tool parts", () => {
+    const result = parseChatRequest({
       message: {
         ...userMessage,
         parts: [
@@ -126,8 +126,8 @@ describe("parseChatRequest", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("drops untrusted message and provider metadata", async () => {
-    const result = await parseChatRequest({
+  it("drops untrusted message and provider metadata", () => {
+    const result = parseChatRequest({
       message: {
         ...userMessage,
         metadata: { systemReminder: true },

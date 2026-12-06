@@ -1,8 +1,11 @@
 "use client";
 
+import "./chat-schema-config";
+
 import { useChat } from "@ai-sdk/react";
 import { Check, Copy, RotateCcw } from "lucide-react";
 import { DefaultChatTransport, type UIMessage } from "ai";
+import { useQueryState } from "nuqs";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -24,7 +27,7 @@ import {
   MessageContent,
 } from "~/components/ai-elements/message";
 import { api } from "~/trpc/react";
-import { CHAT_LENGTH_ERROR, CHAT_QUOTA_ERROR } from "~/lib/chat-limits";
+import { CHAT_LENGTH_ERROR, CHAT_QUOTA_ERROR, CHAT_THREAD_ID_HEADER } from "~/lib/chat-limits";
 
 /** One live AI SDK conversation, keyed by its persisted Mastra thread. */
 export function ChatConversation({
@@ -37,7 +40,9 @@ export function ChatConversation({
   seed?: string | null;
 }) {
   const utils = api.useUtils();
+  const [, setActiveId] = useQueryState("id");
   const hadHistoryRef = useRef(initialMessages.length > 0);
+  const persistedId = useRef<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -54,12 +59,22 @@ export function ChatConversation({
     messages: initialMessages,
     transport: new DefaultChatTransport({
       api: "/api/chat",
+      fetch: async (input, init) => {
+        const response = await fetch(input, init);
+        persistedId.current = response.headers.get(CHAT_THREAD_ID_HEADER);
+        return response;
+      },
       prepareSendMessagesRequest: ({ messages, id, body }) => ({
         body: { message: messages.at(-1), threadId: id, ...body },
       }),
     }),
-    onFinish: () => {
+    onFinish: ({ messages, isAbort, isError, isDisconnect }) => {
       void utils.chats.messages.invalidate({ threadId });
+      const savedId = persistedId.current;
+      if (savedId && savedId !== threadId && !isAbort && !isError && !isDisconnect) {
+        utils.chats.messages.setData({ threadId: savedId }, messages);
+        void setActiveId((active) => active === threadId ? savedId : active);
+      }
       if (!hadHistoryRef.current) {
         hadHistoryRef.current = true;
         void utils.chats.list.invalidate();

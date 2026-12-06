@@ -43,6 +43,7 @@ vi.mock("~/server/usage-quota", () => ({
 const { POST } = await import("~/app/api/chat/route");
 
 const threadId = "550e8400-e29b-41d4-a716-446655440000";
+const storageThreadId = "c778735c-09fa-8ead-a2c1-4643fa058bc0";
 const message = {
   id: "message-1",
   role: "user",
@@ -61,7 +62,7 @@ describe("POST /api/chat", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth.mockResolvedValue({ userId: "user-1" });
-    mocks.resolveChatThreadId.mockResolvedValue(`nexus:user-1:${threadId}`);
+    mocks.resolveChatThreadId.mockResolvedValue(storageThreadId);
     mocks.loadSourceLibrary.mockResolvedValue({
       hasSources: true,
       allowedCreators: [
@@ -84,8 +85,8 @@ describe("POST /api/chat", () => {
       agentId: "nexus",
       version: "v7",
       params: {
-        messages: [{ ...message, id: `nexus:user-1:${threadId}:${message.id}` }],
-        memory: { thread: `nexus:user-1:${threadId}`, resource: "user-1" },
+        messages: [{ ...message, id: `nexus:user-1:${storageThreadId}:${message.id}` }],
+        memory: { thread: storageThreadId, resource: "user-1" },
         requestContext: expect.any(RequestContext),
         maxSteps: 30,
         abortSignal: req.signal,
@@ -100,6 +101,7 @@ describe("POST /api/chat", () => {
     ]);
     expect(mocks.createUIMessageStreamResponse).toHaveBeenCalledWith({
       stream: mocks.stream,
+      headers: { "X-Thread-Id": storageThreadId },
     });
   });
 

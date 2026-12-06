@@ -77,6 +77,8 @@ describe("imports router ownership boundary", () => {
     "https://example.org@www.youtube.com/@creator",
     "ftp://www.youtube.com/@creator",
     "https://www.youtube.com/watch?v=invalid",
+    "https://www.youtube.com/playlist?list=PLxyz",
+    "https://www.youtube.com/shorts/too-short",
     `@${"x".repeat(500)}`,
   ])("rejects invalid scopes before preview or import work", async (scope) => {
     const user = caller("user-a");
