@@ -178,9 +178,11 @@ export function SourcesFooter({
 export function SourceDetail({
   citation,
   onClose,
+  onWatch,
 }: {
   citation: CatalogEvidence;
   onClose?: () => void;
+  onWatch?: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
 
@@ -277,6 +279,7 @@ export function SourceDetail({
             href={citation.url}
             target="_blank"
             rel="noreferrer"
+            onClick={onWatch}
             className="mt-6 flex min-h-11 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground no-underline"
           >
             Watch on YouTube{citation.timestamp ? ` at ${citation.timestamp}` : ""} ↗
@@ -287,34 +290,47 @@ export function SourceDetail({
   );
 }
 
-/** One assistant answer with its cited-only footer and on-demand source detail. */
+/**
+ * One assistant answer with its cited-only footer and on-demand source detail. `onSourceOpen` and
+ * `onWatch` report which citation surface was used and when a viewer left for YouTube.
+ */
 export function CitedAnswer({
   text,
   citations,
   showSources = true,
+  onSourceOpen,
+  onWatch,
 }: {
   text: string;
   citations: ReadonlyMap<string, CatalogEvidence>;
   showSources?: boolean;
+  onSourceOpen?: (placement: "inline" | "sources") => void;
+  onWatch?: () => void;
 }) {
   const [selectedSource, setSelectedSource] =
     useState<CatalogEvidence | null>(null);
   const sources = citedSources(text, citations);
+  const openFrom =
+    (placement: "inline" | "sources") => (citation: CatalogEvidence) => {
+      setSelectedSource(citation);
+      onSourceOpen?.(placement);
+    };
 
   return (
     <>
       <AnswerText
         text={text}
         citations={citations}
-        onCitationClick={setSelectedSource}
+        onCitationClick={openFrom("inline")}
       />
       {showSources && (
-        <SourcesFooter sources={sources} onSourceClick={setSelectedSource} />
+        <SourcesFooter sources={sources} onSourceClick={openFrom("sources")} />
       )}
       {selectedSource && (
         <SourceDetail
           citation={selectedSource}
           onClose={() => setSelectedSource(null)}
+          onWatch={onWatch}
         />
       )}
     </>

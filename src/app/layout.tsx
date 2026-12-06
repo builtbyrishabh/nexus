@@ -5,6 +5,7 @@ import { type Metadata } from "next";
 import { Geist } from "next/font/google";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 
+import { AnalyticsIdentity } from "~/app/_components/analytics-identity";
 import { ThemeProvider } from "~/app/_components/theme-provider";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { TRPCReactProvider } from "~/trpc/react";
@@ -38,6 +39,7 @@ export default function RootLayout({
     <ClerkProvider>
       <html lang="en" className={geist.variable} suppressHydrationWarning>
         <body className="bg-background text-foreground antialiased">
+          <AnalyticsIdentity />
           <ThemeProvider>
             <TooltipProvider>
               <TRPCReactProvider>

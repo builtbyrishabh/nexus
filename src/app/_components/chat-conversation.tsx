@@ -25,6 +25,7 @@ import {
 } from "~/components/ai-elements/message";
 import { api } from "~/trpc/react";
 import { CHAT_LENGTH_ERROR, CHAT_QUOTA_ERROR } from "~/lib/chat-limits";
+import { track } from "~/lib/telemetry/client";
 
 /** One live AI SDK conversation, keyed by its persisted Mastra thread. */
 export function ChatConversation({
@@ -73,10 +74,15 @@ export function ChatConversation({
         error.message.includes(message),
       )
     : undefined;
+  function send(text: string) {
+    track("chat_message_submitted", { thread_id: threadId });
+    void sendMessage({ text });
+  }
+
   useEffect(() => {
     if (sentSeedRef.current || !seed || initialMessages.length > 0) return;
     sentSeedRef.current = true;
-    void sendMessage({ text: seed });
+    send(seed);
     // The seed belongs to this mounted thread and must be sent once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadId]);
@@ -94,12 +100,13 @@ export function ChatConversation({
     status === "submitted" && messages.at(-1)?.role === "user";
   const citations = useMemo(() => citationRegistry(messages), [messages]);
 
-  async function copyAnswer(message: UIMessage) {
+  async function copyAnswer(message: UIMessage, turnId: string) {
     try {
       await navigator.clipboard.writeText(copyableAnswerText(textOf(message)));
     } catch {
       return;
     }
+    track("answer_copied", { thread_id: threadId, turn_id: turnId });
     setCopiedId(message.id);
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
@@ -108,6 +115,7 @@ export function ChatConversation({
   }
 
   function retryLastResponse() {
+    track("chat_retry_clicked", { thread_id: threadId });
     clearError();
     void regenerate();
   }
@@ -116,11 +124,16 @@ export function ChatConversation({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <Conversation className="min-h-0 min-w-0">
         <ConversationContent className="mx-auto w-full max-w-[52rem] gap-7 px-4 py-8 md:px-6">
-          {messages.map((message) => {
+          {messages.map((message, index) => {
             const answer = textOf(message);
             const isCurrentAssistant =
               message.role === "assistant" &&
               message.id === messages.at(-1)?.id;
+            // A turn is named by the user message that started it, matching the server's turn_id.
+            const turn = {
+              thread_id: threadId,
+              turn_id: messages[index - 1]?.id ?? message.id,
+            };
 
             return (
               <Message
@@ -144,6 +157,10 @@ export function ChatConversation({
                       text={answer}
                       citations={citations}
                       showSources={status !== "streaming" || !isCurrentAssistant}
+                      onSourceOpen={(placement) =>
+                        track("citation_opened", { ...turn, placement })
+                      }
+                      onWatch={() => track("citation_clicked", turn)}
                     />
                   ) : (
                     <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
@@ -158,7 +175,7 @@ export function ChatConversation({
                     <MessageActions>
                       <MessageAction
                         tooltip={copiedId === message.id ? "Copied" : "Copy answer"}
-                        onClick={() => void copyAnswer(message)}
+                        onClick={() => void copyAnswer(message, turn.turn_id)}
                       >
                         {copiedId === message.id ? <Check /> : <Copy />}
                       </MessageAction>
@@ -200,8 +217,11 @@ export function ChatConversation({
         <div className="mx-auto w-full max-w-[52rem]">
           <PromptBox
             status={status}
-            onStop={stop}
-            onSubmit={(text) => void sendMessage({ text })}
+            onStop={() => {
+              track("chat_stop_clicked", { thread_id: threadId });
+              void stop();
+            }}
+            onSubmit={send}
           />
           <p className="mt-2 text-center text-xs text-muted-foreground">
             Answers are grounded in your sources. Check citations for important details.

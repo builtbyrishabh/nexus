@@ -32,6 +32,7 @@ import {
   importStatusLabel,
   isActiveImport,
 } from "~/app/_components/source-view";
+import { track } from "~/lib/telemetry/client";
 import { api, type RouterOutputs } from "~/trpc/react";
 
 type ImportPreview = RouterOutputs["imports"]["preview"];
@@ -210,7 +211,10 @@ export function SourcesPage() {
                   Cancel
                 </Button>
                 <Button
-                  onClick={() => startImport.mutate({ scope: scope.trim() })}
+                  onClick={() => {
+                    track("import_submitted", {});
+                    startImport.mutate({ scope: scope.trim() });
+                  }}
                   disabled={startImport.isPending}
                 >
                   {startImport.isPending && <Loader2 className="animate-spin" />}

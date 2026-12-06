@@ -112,6 +112,16 @@ The query path never performs ingestion work. Transcript provenance and content 
 
 Unsupported-answer behavior is judged semantically. The eval checks whether the answer declined to make an unsupported catalog claim; it does not compare against a required sentence. Answerable cases must also emit at least one citation marker, and every marker must resolve to evidence returned by the production tool.
 
+## Telemetry
+
+PostHog is the single analytics, error-tracking, and Web Vitals platform. It is optional: without `NEXT_PUBLIC_POSTHOG_KEY` nothing loads and every capture is a no-op.
+
+- **Events.** `src/lib/telemetry/events.ts` is the one registry of product event names and the only properties each may carry; anything else is stripped before sending. Authoritative outcomes (`chat_message_accepted`, `chat_answer_finished`, imports) are captured on the server with `posthog-node`; intent the browser alone sees (copy, stop, retry, citations) goes through `track()`. Events carry opaque IDs (`thread_id`, `turn_id` = the user message ID, `import_id`) and never prompts, answers, transcripts, or tool payloads.
+- **Identity.** The person is the opaque Clerk user ID, reset on sign-out. No email or name.
+- **Errors.** `instrumentation.ts` reports uncaught server errors, `posthog-js` autocaptures browser exceptions, and both error boundaries report what they catch. Chat stream failures, tRPC 5xx, and import failures are captured where they are handled.
+- **Privacy.** Session replay and click autocapture are off, Do Not Track is respected, and the `?q=` prompt is masked from URLs.
+- **Transport.** The browser sends to the first-party `/ingest` rewrite, exempt from Clerk. Every event is tagged with `environment` and `release` (the deployed git SHA).
+
 ## Custom code we keep
 
 1. Transcript loading, timestamped chunking, and ingestion skip gates.

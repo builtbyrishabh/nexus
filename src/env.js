@@ -73,6 +73,19 @@ export const env = createEnv({
   client: {
     /** Clerk publishable key. Optional for the same reason as CLERK_SECRET_KEY above. */
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: z.string().optional(),
+    /**
+     * PostHog project token (`phc_…`, public by design). Optional: without it telemetry is off and
+     * the app runs unchanged.
+     */
+    NEXT_PUBLIC_POSTHOG_KEY: z.string().optional(),
+    /** PostHog ingestion host. The browser reaches it through the `/ingest` rewrite. */
+    NEXT_PUBLIC_POSTHOG_HOST: z.string().url().default("https://us.i.posthog.com"),
+    /** Set by Vercel on every deployment; every telemetry event is tagged with it. */
+    NEXT_PUBLIC_VERCEL_ENV: z
+      .enum(["production", "preview", "development"])
+      .default("development"),
+    /** The deployed git SHA, used as the telemetry release. Absent in local development. */
+    NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA: z.string().optional(),
   },
 
   /**
@@ -95,6 +108,11 @@ export const env = createEnv({
     CLERK_SECRET_KEY: process.env.CLERK_SECRET_KEY,
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:
       process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
+    NEXT_PUBLIC_POSTHOG_KEY: process.env.NEXT_PUBLIC_POSTHOG_KEY,
+    NEXT_PUBLIC_POSTHOG_HOST: process.env.NEXT_PUBLIC_POSTHOG_HOST,
+    NEXT_PUBLIC_VERCEL_ENV: process.env.NEXT_PUBLIC_VERCEL_ENV,
+    NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA:
+      process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA,
   },
   /**
    * Run `build` or `dev` with `SKIP_ENV_VALIDATION` to skip env validation. This is especially

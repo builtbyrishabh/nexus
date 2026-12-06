@@ -13,6 +13,10 @@ import {
   summarizeImport,
 } from "~/server/domain/channel-import";
 import { discoverYoutubeChannel } from "~/server/ingest/youtube-loader";
+import {
+  captureServerEvent,
+  captureServerException,
+} from "~/server/telemetry";
 import { runChannelImport } from "~/workflows/channel-import";
 
 const restartableJobStatuses: Array<"queued" | "completed" | "failed"> = [
@@ -109,7 +113,10 @@ export async function listChannelImports(userId: string) {
 }
 
 /** Enqueue first, then persist the run ID as optional operational metadata. */
-export async function launchChannelImport(jobId: string): Promise<void> {
+export async function launchChannelImport(
+  userId: string,
+  jobId: string,
+): Promise<void> {
   let run: Awaited<ReturnType<typeof start>>;
   try {
     run = await start(runChannelImport, [jobId]);
@@ -122,6 +129,8 @@ export async function launchChannelImport(jobId: string): Promise<void> {
         finishedAt: new Date(),
       })
       .where(eq(channelImport.id, jobId));
+    captureServerException(error, { source: "import", distinctId: userId, import_id: jobId });
+    captureServerEvent(userId, "import_failed", { import_id: jobId, code: "enqueue_failed" });
     throw error;
   }
 
@@ -147,7 +156,8 @@ export async function startChannelImport(userId: string, scope: string) {
     .returning({ id: channelImport.id });
   if (!job) throw new Error("Failed to create the channel import");
 
-  await launchChannelImport(job.id);
+  await launchChannelImport(userId, job.id);
+  captureServerEvent(userId, "import_started", { import_id: job.id });
 
   return { jobId: job.id };
 }
@@ -240,7 +250,7 @@ export async function retryFailedChannelImport(userId: string, jobId: string) {
 
   if (!claimed) throw new ImportNotRetryableError();
 
-  await launchChannelImport(jobId);
+  await launchChannelImport(userId, jobId);
 
   return { jobId };
 }

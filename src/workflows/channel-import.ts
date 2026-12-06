@@ -11,6 +11,7 @@ import {
 import {
   CHANNEL_IMPORT_LIMIT,
   importErrorMessage,
+  summarizeImport,
 } from "~/server/domain/channel-import";
 import { attachSourceToUser } from "~/server/domain/source-library";
 import type { SourceRef } from "~/server/domain/types";
@@ -20,6 +21,10 @@ import {
   discoverYoutubeChannel,
   youtubeLoader,
 } from "~/server/ingest/youtube-loader";
+import {
+  captureServerEvent,
+  captureServerException,
+} from "~/server/telemetry";
 
 type ImportWorkItem = { id: string; externalId: string };
 
@@ -216,15 +221,30 @@ async function failImportVideo(itemId: string, error: string): Promise<void> {
 
 async function completeImport(jobId: string): Promise<void> {
   "use step";
-  await db
+  const [job] = await db
     .update(channelImport)
     .set({ status: "completed", error: null, finishedAt: new Date() })
-    .where(eq(channelImport.id, jobId));
+    .where(eq(channelImport.id, jobId))
+    .returning({ userId: channelImport.userId });
+  if (!job) return;
+
+  const summary = summarizeImport(
+    await db
+      .select({ status: channelImportItem.status })
+      .from(channelImportItem)
+      .where(eq(channelImportItem.jobId, jobId)),
+  );
+  captureServerEvent(job.userId, "import_completed", {
+    import_id: jobId,
+    // Skipped videos were already indexed; either way they are now searchable.
+    indexed: summary.ingested + summary.skipped,
+    failed: summary.failed,
+  });
 }
 
 async function failImport(jobId: string, error: string): Promise<void> {
   "use step";
-  await db.transaction(async (tx) => {
+  const job = await db.transaction(async (tx) => {
     await tx
       .update(channelImportItem)
       .set({ status: "failed", error })
@@ -234,9 +254,16 @@ async function failImport(jobId: string, error: string): Promise<void> {
           eq(channelImportItem.status, "processing"),
         ),
       );
-    await tx
+    const [failed] = await tx
       .update(channelImport)
       .set({ status: "failed", error, finishedAt: new Date() })
-      .where(eq(channelImport.id, jobId));
+      .where(eq(channelImport.id, jobId))
+      .returning({ userId: channelImport.userId });
+    return failed;
   });
+  if (!job) return;
+
+  // The workflow hands over only the bounded message; the original error stayed in its step.
+  captureServerException(error, { source: "import", distinctId: job.userId, import_id: jobId });
+  captureServerEvent(job.userId, "import_failed", { import_id: jobId, code: "run_failed" });
 }

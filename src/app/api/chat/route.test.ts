@@ -47,11 +47,12 @@ const message = {
   parts: [{ type: "text", text: "What did the creator say?" }],
 };
 
-function request() {
+function request(signal?: AbortSignal) {
   return new Request("http://localhost/api/chat", {
     method: "POST",
     body: JSON.stringify({ message, threadId }),
     headers: { "content-type": "application/json" },
+    signal,
   });
 }
 
@@ -71,8 +72,7 @@ describe("POST /api/chat", () => {
   });
 
   it("authenticates ownership and delegates the native message to Mastra", async () => {
-    const req = request();
-    const response = await POST(req);
+    const response = await POST(request());
 
     expect(response.status).toBe(200);
     expect(mocks.assertThreadOwner).toHaveBeenCalledWith(threadId, "user-1");
@@ -86,7 +86,11 @@ describe("POST /api/chat", () => {
         memory: { thread: threadId, resource: "user-1" },
         requestContext: expect.any(RequestContext),
         maxSteps: 30,
-        abortSignal: req.signal,
+        abortSignal: expect.any(AbortSignal),
+        onChunk: expect.any(Function),
+        onFinish: expect.any(Function),
+        onError: expect.any(Function),
+        onAbort: expect.any(Function),
       },
     });
     const call = mocks.handleChatStream.mock.calls[0]![0];
@@ -99,6 +103,16 @@ describe("POST /api/chat", () => {
     expect(mocks.createUIMessageStreamResponse).toHaveBeenCalledWith({
       stream: mocks.stream,
     });
+  });
+
+  it("stops the answer when the client disconnects", async () => {
+    const client = new AbortController();
+    await POST(request(client.signal));
+
+    const { abortSignal } = mocks.handleChatStream.mock.calls[0]![0].params;
+    expect(abortSignal.aborted).toBe(false);
+    client.abort();
+    expect(abortSignal.aborted).toBe(true);
   });
 
   it("rejects unauthenticated requests before invoking the agent", async () => {
