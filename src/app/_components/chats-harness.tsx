@@ -4,26 +4,11 @@ import Link from "next/link";
 import { useQueryState } from "nuqs";
 import { lazy, type ReactNode, Suspense, useState } from "react";
 
+import { loadChatConversation, loadChatMessageList } from "~/app/_components/chat-loaders";
 import { queueChatSeed } from "~/app/_components/chat-seed";
 import { PromptBox } from "~/app/_components/prompt-box";
 import { firstCreatorName } from "~/app/_components/source-view";
 import { api } from "~/trpc/react";
-
-const importChatConversation = () =>
-  import("./chat-conversation").then((m) => ({ default: m.ChatConversation }));
-
-let conversationModule: ReturnType<typeof importChatConversation> | undefined;
-
-function loadChatConversation() {
-  if (!conversationModule) {
-    conversationModule = importChatConversation();
-    conversationModule.catch(() => {
-      // An intent preload can fail before the conversation renders. Let the next load retry.
-      conversationModule = undefined;
-    });
-  }
-  return conversationModule;
-}
 
 const newThreadId = () => crypto.randomUUID();
 
@@ -46,7 +31,12 @@ export function ChatsHarness({
   // A thread id minted up front so a brand-new chat has a stable id before its first turn persists.
   const [draftThreadId, setDraftThreadId] = useState(newThreadId);
   // The route's error boundary remounts this lazy component on retry.
-  const [ChatConversation] = useState(() => lazy(loadChatConversation));
+  const [ChatConversation] = useState(() =>
+    lazy(() => {
+      loadChatMessageList();
+      return loadChatConversation();
+    }),
+  );
 
   const messagesQuery = api.chats.messages.useQuery(
     { threadId: activeId ?? "" },
@@ -58,6 +48,7 @@ export function ChatsHarness({
     const threadId = draftThreadId;
     loadChatConversation();
     queueChatSeed(threadId, text);
+    utils.chats.messages.setData({ threadId }, []);
     const now = new Date();
     utils.chats.list.setData(undefined, (prev) => [
       {

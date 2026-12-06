@@ -3,7 +3,7 @@
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import { type ComponentProps, useEffect, useRef, useState } from "react";
 
-import { MessageResponse } from "~/components/ai-elements/message";
+import { MessageResponse } from "~/components/ai-elements/message-response";
 import {
   catalogSearchResultSchema,
   type CatalogEvidence,
@@ -46,14 +46,6 @@ export function citationRegistry(
   }
 
   return citations;
-}
-
-/** The assistant/user text of a native AI SDK message. */
-export function textOf(message: UIMessage): string {
-  return message.parts
-    .filter((part) => part.type === "text")
-    .map((part) => part.text)
-    .join("");
 }
 
 /** Plain answer text for the clipboard; citation markers are UI metadata, not prose. */
