@@ -25,6 +25,7 @@ describe("citationIds", () => {
     expect(
       citationIds("See [the video](https://youtu.be/x), [note], and [459bbd2d]."),
     ).toEqual([]);
+    expect(citationIds(`See [${A}](https://youtu.be/x).`)).toEqual([]);
   });
 });
 
@@ -65,7 +66,7 @@ describe("expandCitationIds", () => {
   });
 
   it("leaves full IDs, unknown or ambiguous prefixes, and prose alone", () => {
-    const text = `Full [${A}], unknown [deadbeef], prose 459bbd2d.`;
+    const text = `Full [${A}], unknown [deadbeef], prose 459bbd2d, [revision 459bbd2d].`;
     expect(expandCitationIds(text, [A, B])).toBe(text);
 
     const twin = `${A.slice(0, -1)}0`;
