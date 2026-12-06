@@ -112,6 +112,23 @@ describe("runEvalSuite", () => {
     expect(summary.passed).toBe(true);
   });
 
+  it("accepts a shortened evidence ID, which the chat also resolves", async () => {
+    mocks.generate.mockResolvedValueOnce(
+      agentOutput(`Grounded [${id.slice(0, 8)}].`),
+    );
+
+    const { results } = await runEvalSuite({
+      userId: "eval-user",
+      concurrency: 1,
+      cases: [
+        { id: "answer", query: "answerable", expectedEvidence },
+        { id: "refusal", query: "unsupported", expectRefusal: true },
+      ],
+    });
+
+    expect(results[0]).toMatchObject({ refused: false, citationsValid: true });
+  });
+
   it("never counts a cited answer as a refusal", async () => {
     mocks.assessUnsupportedAnswer.mockResolvedValue(true);
 

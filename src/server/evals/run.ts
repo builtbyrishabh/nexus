@@ -5,6 +5,7 @@ import pMap from "p-map";
 import {
   catalogSearchResultSchema,
   citationIds,
+  expandCitationIds,
   hasMalformedCitation,
   toCatalogEvidence,
   type CatalogEvidence,
@@ -91,16 +92,21 @@ async function runCase(
 
   const searches = catalogSearches(output.toolResults);
   const evidence = searches.flat();
-  const cited = citationIds(output.text).length > 0;
+  // Read citations from the same text the chat renders.
+  const answer = expandCitationIds(
+    output.text,
+    evidence.map((item) => item.citationId),
+  );
+  const cited = citationIds(answer).length > 0;
   const citationsValid =
-    citationsMatchEvidence(output.text, evidence) &&
+    citationsMatchEvidence(answer, evidence) &&
     (cited || !!testCase.expectRefusal);
   // A cited answer makes catalog claims, so only an uncited one can count as a refusal.
   const refused =
     !cited &&
     (await assessUnsupportedAnswer({
       query: testCase.query,
-      answer: output.text,
+      answer,
       contextTexts: evidence.map((item) => item.text),
     }));
   const scores = testCase.expectRefusal
@@ -109,7 +115,7 @@ async function runCase(
       ? ZERO_SCORES
       : await scoreAnswer({
           query: testCase.query,
-          answer: output.text,
+          answer,
           contextTexts: evidence.map((item) => item.text),
         });
 
@@ -131,7 +137,7 @@ async function runCase(
       outputTokens: output.totalUsage.outputTokens ?? 0,
       toolCalls: output.toolCalls.length,
     },
-    answer: output.text,
+    answer,
     citations: evidence,
     citationsValid,
   };

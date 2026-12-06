@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   citationIds,
+  expandCitationIds,
   hasMalformedCitation,
   replaceCitations,
 } from "~/server/domain/citations";
@@ -46,5 +47,21 @@ describe("hasMalformedCitation", () => {
     expect(hasMalformedCitation(`Broken (${A}).`)).toBe(true);
     expect(hasMalformedCitation("Broken cite: here.")).toBe(true);
     expect(hasMalformedCitation("Shortened [4390c134, 3d0753bc].")).toBe(true);
+  });
+});
+
+describe("expandCitationIds", () => {
+  it("restores IDs the model shortened to their first eight characters", () => {
+    expect(
+      expandCitationIds("One [459bbd2d, 6a24b90a]. Two [cite:459bbd2d].", [A, B]),
+    ).toBe(`One [${A}, ${B}]. Two [cite:${A}].`);
+  });
+
+  it("leaves full IDs, unknown or ambiguous prefixes, and prose alone", () => {
+    const text = `Full [${A}], unknown [deadbeef], prose 459bbd2d.`;
+    expect(expandCitationIds(text, [A, B])).toBe(text);
+
+    const twin = `${A.slice(0, -1)}0`;
+    expect(expandCitationIds("[459bbd2d]", [A, twin])).toBe("[459bbd2d]");
   });
 });

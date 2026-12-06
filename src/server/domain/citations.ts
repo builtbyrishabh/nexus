@@ -66,10 +66,28 @@ const strayCitation = /cite:|\b[0-9a-f]{8}\b/;
 
 /**
  * True when citation text survives outside every marker, so the UI would show it raw: a `cite:`, a
- * full evidence UUID, or the 8-character prefix the model sometimes shortens one to.
+ * full evidence UUID, or an 8-character prefix that `expandCitationIds` could not restore.
  */
 export function hasMalformedCitation(text: string): boolean {
   return strayCitation.test(replaceCitations(text, () => ""));
+}
+
+/**
+ * Restore bracketed IDs the model shortened to their first eight characters, such as `[459bbd2d]`.
+ * Only a prefix of exactly one ID in `evidenceIds` expands, so other bracketed text stays prose.
+ * Run this on an answer before parsing its citations.
+ */
+export function expandCitationIds(
+  text: string,
+  evidenceIds: Iterable<string>,
+): string {
+  const ids = [...new Set(evidenceIds)];
+  return text.replace(/\[[^[\]]*\]/g, (brackets) =>
+    brackets.replace(/\b[0-9a-f]{8}\b(?!-)/g, (prefix) => {
+      const matches = ids.filter((id) => id.startsWith(prefix));
+      return matches.length === 1 ? matches[0]! : prefix;
+    }),
+  );
 }
 
 /** Seconds → "m:ss" or "h:mm:ss". */
