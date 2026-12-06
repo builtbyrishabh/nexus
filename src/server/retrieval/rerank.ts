@@ -21,16 +21,16 @@ export function mapRanking(
 
 /**
  * The relevance floor. Reranker scores are absolute (query × chunk relevance), unlike RRF's
- * positional sums, so they can say "nothing here is about that". When even the best candidate
- * is below the floor the whole ranking is dropped, retrieval returns nothing, and the query path
- * refuses without a model call — deterministic, where the prompt-level rule was a coin flip on
- * near-misses ("finance person" vs "CFO"). Calibrated on cohere/rerank-v3.5 against the golden set
- * (2026-09-07, 31 videos): off-topic refusals top out at 0.13, the CFO near-miss at 0.38, the
- * weakest answerable question at 0.53. Results below the floor return no evidence to the agent,
- * which can reformulate, clarify, or explain that the catalog does not support the claim.
+ * positional sums, so they can say "nothing here is about that". When even the best candidate is
+ * below the floor the whole ranking is dropped, and the agent can reformulate or decline.
+ *
+ * The floor only removes clearly off-topic evidence. A near-miss about a covered episode can score
+ * 0.75, so the agent's instructions decide whether the evidence answers the question. Calibrated
+ * on cohere/rerank-v3.5 with agent-written queries (2026-12-06, 48 videos): off-topic queries top
+ * out at 0.28, while rewordings of one answerable question range from 0.28 to 0.56.
  * Recalibrate if RERANK_MODEL changes.
  */
-export const MIN_RERANK_SCORE = 0.45;
+export const MIN_RERANK_SCORE = 0.3;
 
 export function aboveFloor(
   ranked: RankedId[],
