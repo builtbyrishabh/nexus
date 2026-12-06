@@ -15,7 +15,11 @@ describe("GOLDEN_SET", () => {
 });
 
 describe("validateGolden", () => {
-  const ok: GoldenCase = { id: "a", query: "q?" };
+  const ok: GoldenCase = {
+    id: "a",
+    query: "q?",
+    expectedEvidence: [{ videoId: "abc", startSec: 0 }],
+  };
   const refuse: GoldenCase = { id: "r", query: "q?", expectRefusal: true };
 
   it("rejects an empty set", () => {
@@ -27,9 +31,18 @@ describe("validateGolden", () => {
   });
 
   it("rejects an empty query", () => {
-    expect(() => validateGolden([{ id: "x", query: "  " }, refuse])).toThrow(
+    expect(() => validateGolden([{ ...ok, query: "  " }, refuse])).toThrow(
       /empty query/,
     );
+  });
+
+  it("requires expected evidence on answerable cases only", () => {
+    expect(() =>
+      validateGolden([{ id: "a", query: "q?" }, refuse]),
+    ).toThrow(/no expected evidence/);
+    expect(() =>
+      validateGolden([ok, { ...refuse, expectedEvidence: ok.expectedEvidence }]),
+    ).toThrow(/cannot expect evidence/);
   });
 
   it("requires at least one refusal case", () => {

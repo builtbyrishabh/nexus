@@ -110,7 +110,9 @@ The query path never performs ingestion work. Transcript provenance and content 
 
 `pnpm eval` calls the registered production agent with the same tool and 30-step limit used by chat. It reads evidence from the agent's structured tool results and runs Mastra's faithfulness, answer relevancy, and context precision scorers.
 
-Unsupported-answer behavior is judged semantically. The eval checks whether the answer declined to make an unsupported catalog claim; it does not compare against a required sentence. Answerable cases must also emit at least one citation marker, and every marker must resolve to evidence returned by the production tool.
+Unsupported-answer behavior is judged semantically. The eval checks whether the answer declined to make an unsupported catalog claim; it does not compare against a required sentence. Only an uncited answer can count as a refusal. Answerable cases must also emit at least one citation marker. In every case, each marker must resolve to evidence returned by the production tool, and no citation text may be left unparsed. The eval and the answer UI share one citation parser.
+
+Each answerable case lists the transcript moments that hold its answer. The eval scores the agent's first search against them (recall@5 and MRR, ±30 s), and `pnpm eval --retrieval` scores `retrieve()` alone on the golden queries, with no agent and no judge. Every case also reports the billed production cost (agent steps from `providerMetadata.gateway.cost`, plus rerank and embedding through AI SDK telemetry), tokens, searches, and latency. Judge calls are not included. Latency includes database round trips, so compare it only between runs from the same machine.
 
 ## Custom code we keep
 

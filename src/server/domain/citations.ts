@@ -31,7 +31,8 @@ export type CatalogSearchResult = z.infer<typeof catalogSearchResultSchema>;
  * without the prefix. Only the UUID shape counts without `cite:`, so ordinary Markdown brackets
  * stay prose.
  */
-const CITED_ID = String.raw`(?:cite:)?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?<=cite:)[^\]\s,]+)`;
+const UUID = String.raw`[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}`;
+const CITED_ID = String.raw`(?:cite:)?(${UUID}|(?<=cite:)[^\]\s,]+)`;
 const citedId = new RegExp(CITED_ID, "g");
 /** One inline marker with its leading whitespace: `[cite:a]`, `[a]`, or `[a, cite:b]`. */
 const citationMarker = new RegExp(
@@ -59,6 +60,13 @@ export function citationIds(text: string): string[] {
   return [...text.matchAll(citationMarker)].flatMap(([marker]) =>
     markerIds(marker),
   );
+}
+
+const strayCitation = new RegExp(`cite:|${UUID}`);
+
+/** True when a `cite:` or evidence UUID survives outside every marker, so the UI would show it raw. */
+export function hasMalformedCitation(text: string): boolean {
+  return strayCitation.test(replaceCitations(text, () => ""));
 }
 
 /** Seconds → "m:ss" or "h:mm:ss". */
