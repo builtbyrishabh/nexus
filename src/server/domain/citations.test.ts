@@ -57,6 +57,13 @@ describe("expandCitationIds", () => {
     ).toBe(`One [${A}, ${B}]. Two [cite:${A}].`);
   });
 
+  it("restores an ID the model finished with the end of another", () => {
+    const spliced = `${A.slice(0, 13)}${B.slice(13)}`;
+    expect(expandCitationIds(`One [cite:${spliced}].`, [A, B])).toBe(
+      `One [cite:${A}].`,
+    );
+  });
+
   it("leaves full IDs, unknown or ambiguous prefixes, and prose alone", () => {
     const text = `Full [${A}], unknown [deadbeef], prose 459bbd2d.`;
     expect(expandCitationIds(text, [A, B])).toBe(text);

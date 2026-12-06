@@ -73,19 +73,23 @@ export function hasMalformedCitation(text: string): boolean {
 }
 
 /**
- * Restore bracketed IDs the model shortened to their first eight characters, such as `[459bbd2d]`.
- * Only a prefix of exactly one ID in `evidenceIds` expands, so other bracketed text stays prose.
+ * Restore bracketed evidence IDs the model miscopied: shortened to their first eight characters
+ * (`[459bbd2d]`), or with the end of another ID. Only an ID whose first eight characters match
+ * exactly one of `evidenceIds` is restored, so other bracketed text stays prose.
  * Run this on an answer before parsing its citations.
  */
 export function expandCitationIds(
   text: string,
   evidenceIds: Iterable<string>,
 ): string {
-  const ids = [...new Set(evidenceIds)];
+  const ids = new Set(evidenceIds);
   return text.replace(/\[[^[\]]*\]/g, (brackets) =>
-    brackets.replace(/\b[0-9a-f]{8}\b(?!-)/g, (prefix) => {
-      const matches = ids.filter((id) => id.startsWith(prefix));
-      return matches.length === 1 ? matches[0]! : prefix;
+    brackets.replace(/\b[0-9a-f]{8}(?:-[0-9a-f]+)*\b/g, (written) => {
+      if (ids.has(written)) return written;
+      const matches = [...ids].filter((id) =>
+        id.startsWith(written.slice(0, 8)),
+      );
+      return matches.length === 1 ? matches[0]! : written;
     }),
   );
 }
