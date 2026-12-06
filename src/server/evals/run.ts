@@ -4,6 +4,7 @@ import pMap from "p-map";
 
 import {
   catalogSearchResultSchema,
+  citationIds,
   type CatalogEvidence,
 } from "~/server/domain/citations";
 import { GOLDEN_SET, validateGolden, type GoldenCase } from "~/server/evals/golden";
@@ -49,9 +50,7 @@ export function citationsMatchEvidence(
   answer: string,
   evidence: CatalogEvidence[],
 ): boolean {
-  const citedIds = [...answer.matchAll(/\[cite:([^\]\s]+)\]/g)].map(
-    (match) => match[1]!,
-  );
+  const citedIds = citationIds(answer);
   const evidenceIds = new Set(evidence.map((item) => item.citationId));
   return citedIds.length > 0 && citedIds.every((id) => evidenceIds.has(id));
 }
