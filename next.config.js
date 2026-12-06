@@ -6,6 +6,9 @@ import "./src/env.js";
 import { withWorkflow } from "workflow/next";
 
 /** @type {import("next").NextConfig} */
-const config = {};
+const config = {
+  // Keep Mastra's dynamic Node imports in the Node runtime.
+  serverExternalPackages: ["@mastra/core"],
+};
 
 export default withWorkflow(config);

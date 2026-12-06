@@ -27,7 +27,7 @@ import { api } from "~/trpc/react";
 import { CHAT_LENGTH_ERROR, CHAT_QUOTA_ERROR } from "~/lib/chat-limits";
 
 /** One live AI SDK conversation, keyed by its persisted Mastra thread. */
-export function ChatConversation({
+export default function ChatConversation({
   threadId,
   initialMessages,
   seed,
