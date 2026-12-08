@@ -19,6 +19,10 @@ import { rrfFuse } from "~/server/retrieval/rrf";
 const CANDIDATE_K = 20;
 const RRF_K = 60;
 const NEIGHBOR_RADIUS = 1;
+// Continue HNSW past inaccessible chunks while preserving the distance order used by RRF.
+const HNSW_ITERATIVE_SCAN = "strict_order";
+// A wider initial search recovered exact top-20 neighbors missed at the default breadth of 40.
+const HNSW_EF_SEARCH = 100;
 
 type HydratedRow = {
   chunk_id: string;
@@ -46,22 +50,30 @@ async function denseSearch(
   userId: string,
   creatorHandle?: string,
 ): Promise<string[]> {
-  const rows = (await db.execute(sql`
-    SELECT c.id AS id
-    FROM ${chunk} c
-    LEFT JOIN ${userSource} us
-      ON us.source_id = c.source_id AND us.user_id = ${userId}
-    JOIN ${source} s ON s.id = c.source_id
-    WHERE (
-      us.user_id IS NOT NULL
-      OR s.user_id = ${userId}
-      OR s.creator_handle = ${PUBLIC_CREATOR_HANDLE}
-    )
-      ${creatorHandle ? sql`AND s.creator_handle = ${creatorHandle}` : sql``}
-    ORDER BY c.embedding <=> ${qvec}::vector
-    LIMIT ${CANDIDATE_K}
-  `)) as unknown as { id: string }[];
-  return rows.map((r) => r.id);
+  return db.transaction(async (tx) => {
+    // Transaction-local settings stay on this connection and reset under PgBouncer pooling.
+    await tx.execute(sql`
+      SELECT
+        set_config('hnsw.iterative_scan', ${HNSW_ITERATIVE_SCAN}, true),
+        set_config('hnsw.ef_search', ${String(HNSW_EF_SEARCH)}, true)
+    `);
+    const rows = await tx.execute<{ id: string }>(sql`
+      SELECT c.id AS id
+      FROM ${chunk} c
+      LEFT JOIN ${userSource} us
+        ON us.source_id = c.source_id AND us.user_id = ${userId}
+      JOIN ${source} s ON s.id = c.source_id
+      WHERE (
+        us.user_id IS NOT NULL
+        OR s.user_id = ${userId}
+        OR s.creator_handle = ${PUBLIC_CREATOR_HANDLE}
+      )
+        ${creatorHandle ? sql`AND s.creator_handle = ${creatorHandle}` : sql``}
+      ORDER BY c.embedding <=> ${qvec}::vector
+      LIMIT ${CANDIDATE_K}
+    `);
+    return rows.map((r) => r.id);
+  });
 }
 
 /**
