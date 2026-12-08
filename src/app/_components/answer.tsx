@@ -7,6 +7,8 @@ import { MessageResponse } from "~/components/ai-elements/message";
 import { isSecureYouTubeVideoUrl } from "~/lib/youtube-url";
 import {
   catalogSearchResultSchema,
+  citationIds,
+  replaceCitations,
   type CatalogEvidence,
 } from "~/server/domain/citations";
 
@@ -59,7 +61,7 @@ export function textOf(message: UIMessage): string {
 
 /** Plain answer text for the clipboard; citation markers are UI metadata, not prose. */
 export function copyableAnswerText(text: string): string {
-  return text.replace(/\s*\[cite:[^\]\s]+\]/g, "");
+  return replaceCitations(text, () => "");
 }
 
 /** Resolve only the unique evidence IDs actually referenced by one answer. */
@@ -70,8 +72,7 @@ export function citedSources(
   const sources: CatalogEvidence[] = [];
   const seen = new Set<string>();
 
-  for (const marker of text.matchAll(/\[cite:([^\]\s]+)\]/g)) {
-    const citationId = marker[1]!;
+  for (const citationId of citationIds(text)) {
     if (seen.has(citationId)) continue;
     const citation = citations.get(citationId);
     if (!citation) continue;
@@ -341,13 +342,16 @@ export function AnswerText({
     ]),
   );
   const citationPrefix = "https://nexus.local/citation/";
-  const markdown = text.replace(/\s*\[cite:([^\]\s]+)\]/g, (_marker, id: string) => {
-    const citation = citations.get(id);
-    const number = citation ? citationNumbers.get(citation.citationId) : undefined;
-    return citation && number
-      ? `[${number}](${citationPrefix}${encodeURIComponent(id)})`
-      : "";
-  });
+  const markdown = replaceCitations(text, (ids) =>
+    ids
+      .map((id) => {
+        const number = citationNumbers.get(id);
+        return number
+          ? `[${number}](${citationPrefix}${encodeURIComponent(id)})`
+          : "";
+      })
+      .join(""),
+  );
 
   function AnswerLink({
     href,

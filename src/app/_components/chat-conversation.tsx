@@ -28,6 +28,7 @@ import {
 } from "~/components/ai-elements/message";
 import { api } from "~/trpc/react";
 import { CHAT_LENGTH_ERROR, CHAT_QUOTA_ERROR, CHAT_THREAD_ID_HEADER } from "~/lib/chat-limits";
+import { expandCitationIds } from "~/server/domain/citations";
 
 /** One live AI SDK conversation, keyed by its persisted Mastra thread. */
 export function ChatConversation({
@@ -109,13 +110,13 @@ export function ChatConversation({
     status === "submitted" && messages.at(-1)?.role === "user";
   const citations = useMemo(() => citationRegistry(messages), [messages]);
 
-  async function copyAnswer(message: UIMessage) {
+  async function copyAnswer(messageId: string, answer: string) {
     try {
-      await navigator.clipboard.writeText(copyableAnswerText(textOf(message)));
+      await navigator.clipboard.writeText(copyableAnswerText(answer));
     } catch {
       return;
     }
-    setCopiedId(message.id);
+    setCopiedId(messageId);
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
     }
@@ -132,7 +133,10 @@ export function ChatConversation({
       <Conversation className="min-h-0 min-w-0">
         <ConversationContent className="mx-auto w-full max-w-[52rem] gap-7 px-4 py-8 md:px-6">
           {messages.map((message) => {
-            const answer = textOf(message);
+            const answer =
+              message.role === "assistant"
+                ? expandCitationIds(textOf(message), citations.keys())
+                : textOf(message);
             const isCurrentAssistant =
               message.role === "assistant" &&
               message.id === messages.at(-1)?.id;
@@ -173,7 +177,7 @@ export function ChatConversation({
                     <MessageActions>
                       <MessageAction
                         tooltip={copiedId === message.id ? "Copied" : "Copy answer"}
-                        onClick={() => void copyAnswer(message)}
+                        onClick={() => void copyAnswer(message.id, answer)}
                       >
                         {copiedId === message.id ? <Check /> : <Copy />}
                       </MessageAction>

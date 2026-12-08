@@ -75,6 +75,9 @@ export function SourcesPage() {
       void utils.imports.list.invalidate();
     },
   });
+  // Zod 4 types untyped field errors as `{}`; widen them to read the `scope` message.
+  const importFieldErrors: Partial<Record<string, string[]>> | undefined =
+    startImport.error?.data?.zodError?.fieldErrors;
   const retryImport = api.imports.retryFailures.useMutation({
     onSuccess: ({ jobId }) => {
       void utils.imports.byId.invalidate({ jobId });
@@ -227,7 +230,7 @@ export function SourcesPage() {
 
           {startImport.error && (
             <p className="mt-3 text-sm text-destructive">
-              {startImport.error.data?.zodError?.fieldErrors.scope?.[0] ?? startImport.error.message}
+              {importFieldErrors?.scope?.[0] ?? startImport.error.message}
             </p>
           )}
         </section>
