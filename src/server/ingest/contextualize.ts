@@ -1,7 +1,8 @@
-import { generateText, gateway } from "ai";
+import { generateText } from "ai";
 import pMap from "p-map";
 
 import { env } from "~/env";
+import { gatewayModel } from "~/server/gateway-model";
 
 /**
  * Contextual Retrieval (Anthropic's technique). A raw transcript chunk, ripped out of its
@@ -40,7 +41,7 @@ async function contextualizeOne(
   chunkText: string,
 ): Promise<string> {
   const { text } = await generateText({
-    model: gateway(env.CONTEXT_MODEL),
+    model: gatewayModel(env.CONTEXT_MODEL),
     prompt: contextPrompt(doc, chunkText),
   });
   return text.trim();
