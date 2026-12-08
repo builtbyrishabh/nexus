@@ -145,6 +145,14 @@ describe("AnswerText", () => {
     expect(html.match(/aria-label="Open source 1"/g)).toHaveLength(4);
   });
 
+  it("keeps repeated markers separated by prose", () => {
+    const html = renderToStaticMarkup(
+      createElement(AnswerText, { text: "One [1]. [1]", citations: new Map([[1, citation]]) }),
+    );
+
+    expect(html.match(/aria-label="Open source 1"/g)).toHaveLength(2);
+  });
+
   it("adds citation chips mid-stream while preserving focus on the first chip", async () => {
     const second = { ...citation, n: 2, citationId: "chunk-2", title: "Second video" };
     const onCitationClick = vi.fn();

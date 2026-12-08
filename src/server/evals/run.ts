@@ -6,10 +6,8 @@ import {
   parseCitations,
   type CatalogEvidence,
 } from "~/server/domain/citations";
-import {
-  loadSourceLibrary,
-  type SourceLibrary,
-} from "~/server/domain/source-library";
+import type { SourceLibrary } from "~/server/domain/source-access";
+import { loadSourceLibrary } from "~/server/domain/source-library";
 import { GOLDEN_SET, validateGolden, type GoldenCase } from "~/server/evals/golden";
 import {
   assessUnsupportedAnswer,

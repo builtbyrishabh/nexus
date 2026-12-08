@@ -12,3 +12,5 @@ export const sourceLibrarySchema = z.object({
     }),
   ),
 });
+
+export type SourceLibrary = z.infer<typeof sourceLibrarySchema>;

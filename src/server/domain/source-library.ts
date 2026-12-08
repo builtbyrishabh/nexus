@@ -1,14 +1,11 @@
 import { and, desc, eq, or, sql } from "drizzle-orm";
-import type { z } from "zod";
 
 import { db } from "~/server/db";
 import { source, userSource } from "~/server/db/schema";
 import {
   PUBLIC_CREATOR_HANDLE,
-  type sourceLibrarySchema,
+  type SourceLibrary,
 } from "~/server/domain/source-access";
-
-export type SourceLibrary = z.infer<typeof sourceLibrarySchema>;
 type AllowedCreator = SourceLibrary["allowedCreators"][number];
 
 /** Give one user access to a canonical source without duplicating its content. */

@@ -7,7 +7,6 @@ import {
   memo,
   useContext,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -349,7 +348,10 @@ function AnswerLink({
 
 const answerComponents = { a: AnswerLink };
 
-/** Render citation chips in order of first mention within the answer. */
+/**
+ * Render citation chips in order of first mention within the answer. Adjacent markers for the
+ * same source collapse into one chip.
+ */
 export function AnswerText({
   text,
   citations,
@@ -359,10 +361,7 @@ export function AnswerText({
   citations: ReadonlyMap<number, CatalogEvidence>;
   onCitationClick?: (citation: CatalogEvidence) => void;
 }) {
-  const context = useMemo(
-    () => ({ sources: citedSources(text, citations), onCitationClick }),
-    [text, citations, onCitationClick],
-  );
+  const context = { sources: citedSources(text, citations), onCitationClick };
   const citationNumbers = new Map(
     context.sources.map((citation, index) => [citation.citationId, index + 1]),
   );

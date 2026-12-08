@@ -2,8 +2,7 @@ import { RequestContext } from "@mastra/core/request-context";
 import { z } from "zod";
 
 import { CitationCounter } from "~/server/domain/citations";
-import { sourceLibrarySchema } from "~/server/domain/source-access";
-import type { SourceLibrary } from "~/server/domain/source-library";
+import { sourceLibrarySchema, type SourceLibrary } from "~/server/domain/source-access";
 
 export const nexusRequestContextSchema = sourceLibrarySchema.extend({
   userId: z.string().min(1),
