@@ -18,18 +18,16 @@ export function PromptBox({
   onSubmit,
   onStop,
   status = "ready",
-  defaultValue,
   placeholder = "Ask a question…",
   autoFocus,
 }: {
   onSubmit: (text: string) => void;
   onStop?: () => void;
   status?: ChatStatus;
-  defaultValue?: string;
   placeholder?: string;
   autoFocus?: boolean;
 }) {
-  const [text, setText] = useState(defaultValue ?? "");
+  const [text, setText] = useState("");
   const busy = status === "submitted" || status === "streaming";
 
   return (
