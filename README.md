@@ -112,8 +112,10 @@ AssemblyAI transcription is an opt-in fallback for videos without captions. Set
 
 For hosted imports, set `SUPADATA_API_KEY` on the server. Nexus requests existing
 timestamped captions with Supadata's `mode=native` (one API credit per video);
-it does not request Supadata AI transcription. Without a key, local runs fetch
-captions directly from YouTube. Keep `TRANSCRIBE_FALLBACK=false` on Vercel while
+it does not request Supadata AI transcription. When YouTube's free oEmbed lookup
+can't supply a video's title or author (it refuses videos with embedding disabled),
+Nexus asks Supadata's metadata endpoint, which costs one more credit for that video.
+Without a key, local runs fetch captions and that fallback metadata directly from YouTube. Keep `TRANSCRIBE_FALLBACK=false` on Vercel while
 YouTube blocks its audio downloads.
 
 ## Quality checks

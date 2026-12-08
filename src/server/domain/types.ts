@@ -55,8 +55,9 @@ export type Transcript = SourceProvenance & {
 };
 
 /**
- * The ingestion seam. `ingestSource(ref, loader)` never names a source kind: it asks for the
- * transcript first (to run the skip gates), and for metadata only once it has decided to write.
+ * The ingestion seam. `ingestSource(ref, loader)` never names a source kind. It asks for the
+ * transcript to run the skip gates (an STT-final row skips even that), and for metadata when it
+ * decides to write or when a skipped row has placeholder metadata to repair.
  */
 export interface SourceLoader {
   /** Every upload the scope belongs to, newest first, streamed page by page. */

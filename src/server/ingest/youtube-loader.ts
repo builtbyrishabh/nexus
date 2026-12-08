@@ -1,3 +1,6 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { setTimeout as delay } from "node:timers/promises";
+
 import { Innertube, Log } from "youtubei.js";
 import { YoutubeTranscript } from "youtube-transcript";
 
@@ -15,9 +18,8 @@ import {
   STT_PROVIDER,
   transcribeAudio,
 } from "~/server/ingest/stt";
-import { fetchSupadataCaptions } from "~/server/ingest/supadata";
-
-type OEmbed = { title?: string; author_name?: string };
+import { metaText } from "~/server/ingest/meta-text";
+import { fetchSupadataCaptions, fetchSupadataMeta } from "~/server/ingest/supadata";
 
 type TranscriptEntry = { text: string; offset: number; duration: number };
 
@@ -84,23 +86,88 @@ export function toSeconds(transcript: TranscriptEntry[]): Segment[] {
   }));
 }
 
+type VideoMeta = Partial<Pick<SourceMeta, "title" | "author">>;
+
 /**
- * Resolve human-readable video metadata without an API key via YouTube's public oEmbed
- * endpoint. Falls back to the videoId if unavailable.
+ * Title and author, free when possible. oEmbed answers 401 for videos whose owner disabled
+ * embedding, so missing fields come from Supadata when configured (the hosted path: direct
+ * YouTube calls get bot-challenged on Vercel) or from Innertube locally.
  */
-async function fetchMeta(
-  videoId: string,
-): Promise<{ title: string; author?: string }> {
-  const url = `https://www.youtube.com/watch?v=${videoId}`;
+async function fetchMeta(videoId: string, url: string): Promise<VideoMeta> {
+  const oembed = await oembedMeta(url);
+  if (oembed.title && oembed.author) return oembed;
+  const fallback = env.SUPADATA_API_KEY
+    ? await fetchSupadataMeta(url, env.SUPADATA_API_KEY)
+    : await innertubeMeta(videoId);
+  return { title: oembed.title ?? fallback?.title, author: oembed.author ?? fallback?.author };
+}
+
+async function oembedMeta(url: string): Promise<VideoMeta> {
   try {
     const res = await fetch(
       `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`,
+      { signal: AbortSignal.timeout(10_000) },
     );
-    if (!res.ok) return { title: videoId };
-    const data = (await res.json()) as OEmbed;
-    return { title: data.title ?? videoId, author: data.author_name };
+    if (!res.ok) return {};
+    const data = (await res.json()) as { title?: unknown; author_name?: unknown };
+    return { title: metaText(data.title), author: metaText(data.author_name) };
   } catch {
-    return { title: videoId };
+    return {};
+  }
+}
+
+const INNERTUBE_META_TIMEOUT_MS = 15_000;
+const INNERTUBE_SESSION_TIMEOUT_MS = 30_000;
+
+/**
+ * Reject if `work` outlives `ms`. A race rather than an abort, because the shared session's fetch
+ * also serves long STT audio downloads, which must not inherit a metadata or session timeout.
+ */
+function withDeadline<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} timed out`)), ms);
+    timer.unref();
+  });
+  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * The abort signal of the metadata lookup running in the current async context. The shared
+ * session's fetch reads it, so only requests made inside `innertubeMeta` are cancelled at the
+ * deadline; STT downloads on the same session run outside this scope and keep their own lifetime.
+ */
+const metadataSignal = new AsyncLocalStorage<AbortSignal>();
+
+const INNERTUBE_META_ATTEMPTS = 3;
+
+/** Local-only fallback: retried, cancelled at its deadline, and never fails the import. */
+async function innertubeMeta(videoId: string): Promise<VideoMeta | undefined> {
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(new Error("Innertube metadata timed out")), INNERTUBE_META_TIMEOUT_MS);
+  timer.unref();
+  const { signal } = deadline;
+  const lookup = metadataSignal.run(signal, async () => {
+    const yt = await getInnertube();
+    for (let attempt = 1; ; attempt++) {
+      signal.throwIfAborted();
+      try {
+        return (await yt.getBasicInfo(videoId)).basic_info;
+      } catch (error) {
+        if (signal.aborted || attempt === INNERTUBE_META_ATTEMPTS) throw error;
+        await delay(1000 * attempt, undefined, { signal });
+      }
+    }
+  });
+  try {
+    const basicInfo = await withDeadline(lookup, INNERTUBE_META_TIMEOUT_MS, "Innertube metadata");
+    return { title: metaText(basicInfo.title), author: metaText(basicInfo.author) };
+  } catch {
+    deadline.abort(); // stop whatever is still in flight, e.g. after a session start that timed out
+    lookup.catch(() => undefined); // its late rejection has nobody left to handle it
+    return undefined;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -173,9 +240,36 @@ async function sttTranscript(videoId: string): Promise<Transcript> {
 
 /** One Innertube session per process (it fetches YouTube's client config on create). */
 let innertube: Promise<Innertube> | undefined;
-function getInnertube() {
+function getInnertube(): Promise<Innertube> {
   Log.setLevel(Log.Level.NONE); // YouTube's parser warnings are noise for our purposes.
-  return (innertube ??= Innertube.create());
+  if (!innertube) {
+    // Bound the start. A failed or timed-out start aborts its own in-flight requests and is
+    // forgotten (by identity, so a newer session is never evicted) so the next call retries.
+    // That abort only reaches startup requests; afterwards a request is cancelled only by its own
+    // signal or by an enclosing metadata lookup's deadline (see `metadataSignal`).
+    const startup = new AbortController();
+    let ready = false;
+    const session = withDeadline(
+      Innertube.create({
+        fetch: (input, init) => {
+          const signals = [init?.signal, ready ? undefined : startup.signal, metadataSignal.getStore()];
+          const active = signals.filter((s): s is AbortSignal => s instanceof AbortSignal);
+          return fetch(input, active.length ? { ...init, signal: AbortSignal.any(active) } : init);
+        },
+      }),
+      INNERTUBE_SESSION_TIMEOUT_MS,
+      "Innertube session start",
+    ).then((yt) => {
+      ready = true;
+      return yt;
+    });
+    innertube = session;
+    session.catch(() => {
+      startup.abort();
+      if (innertube === session) innertube = undefined;
+    });
+  }
+  return innertube;
 }
 
 /**
@@ -320,14 +414,16 @@ export const youtubeLoader: SourceLoader = {
     return sttTranscript(videoId);
   },
 
+  /** The videoId stands in as the title only when every lookup fails (see `hasPlaceholderMeta`). */
   async loadMeta(ref): Promise<SourceMeta> {
     const videoId = toVideoId(ref.externalId);
-    const meta = await fetchMeta(videoId);
+    const url = `https://www.youtube.com/watch?v=${videoId}`;
+    const meta = await fetchMeta(videoId, url);
     return {
       kind: "youtube_video",
       externalId: videoId,
-      title: meta.title,
-      url: `https://www.youtube.com/watch?v=${videoId}`,
+      title: meta.title ?? videoId,
+      url,
       author: meta.author,
     };
   },

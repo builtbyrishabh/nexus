@@ -2,7 +2,7 @@ import {
   YoutubeTranscriptTooManyRequestError,
   YoutubeTranscriptVideoUnavailableError,
 } from "youtube-transcript";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   creatorHandleOf,
@@ -109,6 +109,7 @@ const mocks = vi.hoisted(() => ({
   getBasicInfo: vi.fn(),
   download: vi.fn(),
   transcribe: vi.fn(),
+  create: vi.fn(async (_opts?: unknown) => ({ getBasicInfo: mocks.getBasicInfo })),
 }));
 
 vi.mock("~/env", () => ({ env: mocks.env }));
@@ -118,7 +119,7 @@ vi.mock("youtube-transcript", async (importOriginal) => {
 });
 vi.mock("youtubei.js", () => ({
   Log: { setLevel: () => undefined, Level: { NONE: 0 } },
-  Innertube: { create: async () => ({ getBasicInfo: mocks.getBasicInfo }) },
+  Innertube: { create: (opts?: unknown) => mocks.create(opts) },
 }));
 vi.mock("ai", () => ({ transcribe: mocks.transcribe }));
 
@@ -246,5 +247,120 @@ describe("loadTranscript — captions first, STT only behind every guard", () =>
     expect(mocks.getBasicInfo).not.toHaveBeenCalled();
     expect(mocks.transcribe).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// loadMeta — oEmbed answers 401 when embedding is disabled. Missing fields come from Supadata
+// (hosted) or Innertube (local); the bare videoId is only the last resort.
+// ---------------------------------------------------------------------------------------------
+
+describe("loadMeta — metadata survives disabled embedding", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.env.SUPADATA_API_KEY = undefined;
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("fills both fields from Supadata when configured", async () => {
+    mocks.env.SUPADATA_API_KEY = "test-key";
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({}, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ title: "Real title", author: { displayName: "Alex Hormozi" } }));
+    await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({ title: "Real title", author: "Alex Hormozi" });
+    expect(mocks.getBasicInfo).not.toHaveBeenCalled();
+  });
+
+  it("uses Innertube locally and keeps oEmbed's title when only the author is missing", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ title: "oEmbed title" }));
+    mocks.getBasicInfo.mockResolvedValue({ basic_info: { title: "Innertube title", author: "Alex Hormozi" } });
+    await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({ title: "oEmbed title", author: "Alex Hormozi" });
+  });
+
+  it("keeps each usable field when the other is blank and the fallback is down", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ title: "oEmbed title", author_name: " " }));
+    mocks.getBasicInfo.mockRejectedValue(new Error("bot challenge"));
+    await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({ title: "oEmbed title", author: undefined });
+  });
+
+  it("keeps Supadata's author when its title is null", async () => {
+    mocks.env.SUPADATA_API_KEY = "test-key";
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ title: "oEmbed title" }))
+      .mockResolvedValueOnce(Response.json({ title: null, author: { displayName: "Alex Hormozi" } }));
+    await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({ title: "oEmbed title", author: "Alex Hormozi" });
+  });
+
+  it("falls back to the videoId only when every lookup fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ title: "   " }));
+    mocks.getBasicInfo.mockRejectedValue(new Error("bot challenge"));
+    await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({ title: ref.externalId, author: undefined });
+  });
+});
+
+describe("Innertube metadata — deadlines, cancellation and retries", () => {
+  beforeEach(() => {
+    mocks.env.SUPADATA_API_KEY = undefined; // the local (Innertube) path, whatever ran before
+    vi.useFakeTimers();
+    vi.resetModules();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const fresh = async () => (await import("~/server/ingest/youtube-loader")).youtubeLoader;
+
+  it("settles at the 15s metadata deadline while the session start is still pending, then recovers after 30s", async () => {
+    const loader = await fresh();
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({}, { status: 401 }));
+    mocks.create.mockReset();
+    mocks.create.mockReturnValueOnce(new Promise(() => undefined)); // session start never resolves
+    let settled = false;
+    const first = loader.loadMeta(ref).then((meta) => ((settled = true), meta));
+    await vi.advanceTimersByTimeAsync(14_900);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    await expect(first).resolves.toMatchObject({ title: ref.externalId });
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(15_000); // past the 30s session deadline: start evicted
+    mocks.getBasicInfo.mockResolvedValueOnce({ basic_info: { title: "Real", author: "Alex" } });
+    mocks.create.mockResolvedValueOnce({ getBasicInfo: mocks.getBasicInfo });
+    await expect(loader.loadMeta(ref)).resolves.toMatchObject({ title: "Real", author: "Alex" });
+    expect(mocks.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("aborts the session request a lookup started once its deadline passes", async () => {
+    const loader = await fresh();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (String(input).includes("oembed")) return Response.json({}, { status: 401 });
+      return new Promise<Response>((_, reject) =>
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)),
+      );
+    });
+    mocks.create.mockReset();
+    mocks.create.mockImplementationOnce(async (opts?: unknown) => ({
+      getBasicInfo: vi.fn(() => (opts as { fetch: typeof fetch }).fetch("https://www.youtube.com/youtubei/v1/player")),
+    }));
+    const meta = loader.loadMeta(ref);
+    await vi.advanceTimersByTimeAsync(15_100);
+    await expect(meta).resolves.toMatchObject({ title: ref.externalId });
+    const playerCall = fetchSpy.mock.calls.find(([input]) => String(input).includes("player"));
+    expect(playerCall?.[1]?.signal?.aborted).toBe(true);
+  });
+
+  it("retries a transient failure within the deadline", async () => {
+    const loader = await fresh();
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({}, { status: 401 }));
+    mocks.create.mockReset();
+    mocks.create.mockResolvedValueOnce({ getBasicInfo: mocks.getBasicInfo });
+    mocks.getBasicInfo
+      .mockRejectedValueOnce(new Error("503"))
+      .mockResolvedValueOnce({ basic_info: { title: "Real", author: "Alex" } });
+    const meta = loader.loadMeta(ref);
+    await vi.advanceTimersByTimeAsync(1_100);
+    await expect(meta).resolves.toMatchObject({ title: "Real", author: "Alex" });
+    expect(mocks.getBasicInfo).toHaveBeenCalledTimes(2);
   });
 });
