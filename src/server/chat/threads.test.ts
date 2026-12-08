@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
   toAISdkMessages: vi.fn(),
 }));
 
-vi.mock("server-only", () => ({}));
 vi.mock("~/server/mastra", () => ({
   nexusMemory: mocks.memory,
   storage: {},

@@ -11,13 +11,13 @@ type AnswerCallbacks = Required<
 >;
 
 /**
- * Mastra stream callbacks that report one chat turn's outcome and latency exactly once. `deadline`
- * is the route's own timeout, which tells a timed-out answer apart from a user who stopped it.
+ * Mastra stream callbacks that report one chat turn's outcome and latency exactly once. A turn the
+ * platform kills at `maxDuration` reports nothing: in PostHog it is a `chat_message_accepted` with
+ * no matching `chat_answer_finished`.
  */
 export function answerTelemetry(
   distinctId: string,
   turn: { thread_id: string; turn_id: string },
-  deadline: AbortSignal,
 ): AnswerCallbacks {
   const startedAt = performance.now();
   let firstTextAt: number | null = null;
@@ -46,8 +46,7 @@ export function answerTelemetry(
       }
     },
     onFinish: ({ error }) => finish(error ? "failed" : "completed", error),
-    onError: ({ error }) =>
-      finish(deadline.aborted ? "timed_out" : "failed", error),
-    onAbort: () => finish(deadline.aborted ? "timed_out" : "aborted"),
+    onError: ({ error }) => finish("failed", error),
+    onAbort: () => finish("aborted"),
   };
 }

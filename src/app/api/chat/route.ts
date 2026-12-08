@@ -21,10 +21,6 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
-// Stop the answer just before the platform kills the function, so the turn ends cleanly and is
-// reported as timed out instead of vanishing.
-const ANSWER_DEADLINE_MS = (maxDuration - 5) * 1000;
-
 export async function POST(req: Request) {
   const { userId } = await auth();
   if (!userId) return new Response("Unauthorized", { status: 401 });
@@ -65,7 +61,6 @@ export async function POST(req: Request) {
   requestContext.set("hasSources", library.hasSources);
   requestContext.set("allowedCreators", library.allowedCreators);
 
-  const deadline = AbortSignal.timeout(ANSWER_DEADLINE_MS);
   const stream = await handleChatStream({
     mastra,
     agentId: "nexus",
@@ -75,8 +70,8 @@ export async function POST(req: Request) {
       memory: { thread: threadId, resource: userId },
       requestContext,
       maxSteps: NEXUS_MAX_STEPS,
-      abortSignal: AbortSignal.any([req.signal, deadline]),
-      ...answerTelemetry(userId, turn, deadline),
+      abortSignal: req.signal,
+      ...answerTelemetry(userId, turn),
     },
   });
 

@@ -119,8 +119,8 @@ PostHog is the single analytics, error-tracking, and Web Vitals platform. It is 
 - **Events.** `src/lib/telemetry/events.ts` is the one registry of product event names and the only properties each may carry; anything else is stripped before sending. Authoritative outcomes (`chat_message_accepted`, `chat_answer_finished`, imports) are captured on the server with `posthog-node`; intent the browser alone sees (copy, stop, retry, citations) goes through `track()`. Events carry opaque IDs (`thread_id`, `turn_id` = the user message ID, `import_id`) and never prompts, answers, transcripts, or tool payloads.
 - **Identity.** The person is the opaque Clerk user ID, reset on sign-out. No email or name.
 - **Errors.** `instrumentation.ts` reports uncaught server errors, `posthog-js` autocaptures browser exceptions, and both error boundaries report what they catch. Chat stream failures, tRPC 5xx, and import failures are captured where they are handled.
-- **Privacy.** Session replay and click autocapture are off, Do Not Track is respected, the `?q=` prompt is masked from URLs, and payloads that Drizzle and the AI SDK embed in error messages are redacted before sending.
-- **Transport.** The browser sends to the first-party `/ingest` rewrite, exempt from Clerk. Every event is tagged with `environment` and `release` (the deployed git SHA).
+- **Privacy.** Session replay and click autocapture are off, and the browser SDK respects Do Not Track (server events still send under the Clerk ID). App URLs lose their query string before sending, since `?q=` and Clerk's `redirect_url` carry prompts. Payloads that Drizzle and the AI SDK embed in error messages are redacted in known formats only.
+- **Transport.** The browser sends straight to the PostHog host, not through a rewrite, so Clerk cookies and full page URLs never reach PostHog in request headers. Route Handler errors flush before the hook returns, since `after()` can't keep the function alive there. Every event is tagged with `environment` and `release` (the deployed git SHA).
 
 ## Custom code we keep
 

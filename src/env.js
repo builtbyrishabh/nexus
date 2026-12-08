@@ -78,7 +78,7 @@ export const env = createEnv({
      * the app runs unchanged.
      */
     NEXT_PUBLIC_POSTHOG_KEY: z.string().optional(),
-    /** PostHog ingestion host. The browser reaches it through the `/ingest` rewrite. */
+    /** PostHog ingestion host, which both the browser and the server send to directly. */
     NEXT_PUBLIC_POSTHOG_HOST: z.string().url().default("https://us.i.posthog.com"),
     /** Set by Vercel on every deployment; every telemetry event is tagged with it. */
     NEXT_PUBLIC_VERCEL_ENV: z

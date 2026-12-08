@@ -226,20 +226,27 @@ async function completeImport(jobId: string): Promise<void> {
     .set({ status: "completed", error: null, finishedAt: new Date() })
     .where(eq(channelImport.id, jobId))
     .returning({ userId: channelImport.userId });
-  if (!job) return;
+  if (job) await reportImportCompleted(job.userId, jobId);
+}
 
-  const summary = summarizeImport(
-    await db
-      .select({ status: channelImportItem.status })
-      .from(channelImportItem)
-      .where(eq(channelImportItem.jobId, jobId)),
-  );
-  captureServerEvent(job.userId, "import_completed", {
-    import_id: jobId,
-    // Skipped videos were already indexed; either way they are now searchable.
-    indexed: summary.ingested + summary.skipped,
-    failed: summary.failed,
-  });
+/** Best-effort: the import is already complete, so a failed count must not fail the workflow. */
+async function reportImportCompleted(userId: string, jobId: string): Promise<void> {
+  try {
+    const summary = summarizeImport(
+      await db
+        .select({ status: channelImportItem.status })
+        .from(channelImportItem)
+        .where(eq(channelImportItem.jobId, jobId)),
+    );
+    captureServerEvent(userId, "import_completed", {
+      import_id: jobId,
+      // Skipped videos were already indexed; either way they are now searchable.
+      indexed: summary.ingested + summary.skipped,
+      failed: summary.failed,
+    });
+  } catch (error) {
+    console.error(`[telemetry] import_completed not reported for ${jobId}`, error);
+  }
 }
 
 async function failImport(jobId: string, error: string): Promise<void> {

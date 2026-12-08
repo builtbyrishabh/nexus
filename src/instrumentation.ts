@@ -10,7 +10,9 @@ export const onRequestError: Instrumentation.onRequestError = async (
   context,
 ) => {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
-  const { captureServerException } = await import("~/server/telemetry");
+  const { captureServerException, flushTelemetry } = await import(
+    "~/server/telemetry"
+  );
   const header = (name: string) => {
     const value = request.headers[name];
     return Array.isArray(value) ? value[0] : value;
@@ -24,4 +26,7 @@ export const onRequestError: Instrumentation.onRequestError = async (
     route_path: context.routePath,
     route_type: context.routeType,
   });
+  // Route Handlers await this hook outside their request scope, so `after` can't keep the function
+  // alive. Page renders run inside it, and drop this promise.
+  await flushTelemetry();
 };

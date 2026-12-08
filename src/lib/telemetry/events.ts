@@ -10,7 +10,6 @@ export const chatAnswerOutcomes = [
   "completed",
   "aborted",
   "failed",
-  "timed_out",
 ] as const;
 export type ChatAnswerOutcome = (typeof chatAnswerOutcomes)[number];
 

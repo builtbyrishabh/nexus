@@ -25,7 +25,7 @@ describe("answerTelemetry", () => {
   beforeEach(() => vi.clearAllMocks());
 
   it("reports a completed answer once, with time to first text", async () => {
-    const callbacks = answerTelemetry("user_1", turn, new AbortController().signal);
+    const callbacks = answerTelemetry("user_1", turn);
 
     await callbacks.onChunk({ type: "text-delta" } as Chunk);
     await callbacks.onFinish({} as FinishEvent);
@@ -39,21 +39,19 @@ describe("answerTelemetry", () => {
     });
   });
 
-  it("tells a timeout apart from a user stopping the answer", async () => {
-    const deadline = new AbortController();
-    deadline.abort();
-    const callbacks = answerTelemetry("user_1", turn, deadline.signal);
+  it("reports a user stopping the answer as aborted", async () => {
+    const callbacks = answerTelemetry("user_1", turn);
 
     await callbacks.onAbort({ steps: [] });
 
     expect(finishedOutcome()).toMatchObject({
-      outcome: "timed_out",
+      outcome: "aborted",
       time_to_first_text_ms: null,
     });
   });
 
   it("captures the stream error alongside a failed outcome", async () => {
-    const callbacks = answerTelemetry("user_1", turn, new AbortController().signal);
+    const callbacks = answerTelemetry("user_1", turn);
     const error = new Error("provider unavailable");
 
     await callbacks.onError({ error });

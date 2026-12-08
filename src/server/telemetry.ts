@@ -12,9 +12,9 @@ import {
 } from "~/lib/telemetry/events";
 
 /**
- * One PostHog client per server instance, or `null` without a project key. `after` keeps a Vercel
- * invocation alive until queued events flush; outside a request scope it throws, which the SDK
- * swallows before falling back to its own flush interval.
+ * One PostHog client per server instance, or `null` without a project key. Inside a request, `after`
+ * keeps the Vercel invocation alive until queued events flush. Outside one (a Route Handler's
+ * `onRequestError`), `after` throws and the SDK swallows it, so the caller must `flushTelemetry()`.
  */
 const posthog = env.NEXT_PUBLIC_POSTHOG_KEY
   ? new PostHog(env.NEXT_PUBLIC_POSTHOG_KEY, {
@@ -73,4 +73,9 @@ export function captureServerException(
   } catch (captureError) {
     console.error("[telemetry] failed to capture an exception", captureError);
   }
+}
+
+/** Send everything queued. For code outside a request scope, where `after` can't hold the function. */
+export async function flushTelemetry(): Promise<void> {
+  await posthog?.flush();
 }
