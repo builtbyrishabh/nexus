@@ -1,0 +1,414 @@
+name: PR screenshots
+
+# Shows a pull request's UI change without its author taking screenshots. When Vercel finishes a
+# preview, a Codex agent reads the diff, signs in to the preview and screenshots the change. A
+# trusted job then checks its files, stores them on the `pr-screenshots` branch and writes a
+# Screenshots section into the pull request description.
+#
+# Adapted from Rakazo's pr-screenshots.yml (https://github.com/elie222/rakazo, Apache-2.0).
+# Codex runs on a ChatGPT subscription login, not an API key. Setup: docs/pr-screenshots.md.
+# Run it again for a pull request: gh workflow run pr-screenshots.yml -f pr=<number>
+on:
+  deployment_status:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+        type: number
+
+permissions: {}
+
+jobs:
+  screenshot-context:
+    name: Gather screenshot context
+    # Vercel reports each preview as a GitHub deployment; only a finished one counts.
+    if: >-
+      github.event_name == 'workflow_dispatch' || (
+        github.event.deployment_status.state == 'success' &&
+        github.event.deployment.environment == 'Preview' &&
+        github.event.deployment_status.creator.login == 'vercel[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      deployments: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.pr.outputs.pr }}
+      head_sha: ${{ steps.pr.outputs.head_sha }}
+      preview_url: ${{ steps.pr.outputs.preview_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Gather the pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          INPUT_PR: ${{ inputs.pr }}
+          DEPLOY_SHA: ${{ github.event.deployment.sha }}
+          DEPLOY_URL: ${{ github.event.deployment_status.environment_url }}
+        run: |
+          set -euo pipefail
+          if [[ $EVENT == workflow_dispatch ]]; then
+            pr=$INPUT_PR
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .head.sha)
+            # The newest finished preview of the pull request's head commit.
+            url=""
+            for id in $(gh api "repos/$GITHUB_REPOSITORY/deployments?sha=$sha&environment=Preview" --jq '.[].id'); do
+              url=$(gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" --jq '[.[] | select(.state == "success")][0].environment_url // ""')
+              [[ -z $url ]] || break
+            done
+            [[ -n $url ]] || { echo "No finished preview for $sha yet" >&2; exit 1; }
+          else
+            sha=$DEPLOY_SHA
+            url=$DEPLOY_URL
+            pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" \
+              --jq "[.[] | select(.state == \"open\" and .head.sha == \"$sha\")][0].number // \"\"")
+            if [[ -z $pr ]]; then
+              echo "No open pull request has this commit as its head; skipping."
+              exit 0
+            fi
+          fi
+          [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "Bad commit" >&2; exit 1; }
+          [[ $pr =~ ^[1-9][0-9]*$ ]] || { echo "Bad pull request number" >&2; exit 1; }
+          [[ $url =~ ^https://[a-z0-9-]+\.vercel\.app$ ]] || { echo "Unexpected preview URL" >&2; exit 1; }
+          dir="$RUNNER_TEMP/pr-screenshots"
+          mkdir -p "$dir"
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" > "$dir/current.json"
+          if python3 .github/scripts/pr-screenshots.py obsolete "$dir/current.json" "$sha"; then
+            echo "This commit is no longer current; skipping."
+            exit 0
+          fi
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$pr/files?per_page=100" --jq '.[].filename' > "$dir/files.txt"
+          # Only changes the web app can show; the agent decides the rest.
+          if ! grep -E '^(src/app/|src/components/|src/styles/|public/)' "$dir/files.txt" |
+            grep -Evq '\.test\.[cm]?[jt]sx?$'; then
+            echo "No web UI changes; skipping."
+            exit 0
+          fi
+          jq --arg url "$url" --rawfile files "$dir/files.txt" \
+            '{title, head_sha: .head.sha, body: (.body // ""), changed_files: ($files | split("\n") | map(select(. != ""))), preview_url: $url}' \
+            "$dir/current.json" > "$dir/pr.json"
+          gh pr diff "$pr" --repo "$GITHUB_REPOSITORY" > "$dir/full.diff" 2>/dev/null || echo "(diff unavailable)" > "$dir/full.diff"
+          python3 .github/scripts/pr-screenshots.py context "$dir/pr.json" "$dir/full.diff" > "$dir/context.txt"
+          {
+            echo "pr=$pr"
+            echo "head_sha=$sha"
+            echo "preview_url=$url"
+          } >> "$GITHUB_OUTPUT"
+      - name: Hand over pull request context
+        if: steps.pr.outputs.pr != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pr-screenshot-context-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/pr-screenshots/context.txt
+            ${{ runner.temp }}/pr-screenshots/full.diff
+          retention-days: 1
+
+  # The pull request and the preview, which anyone may write, never reach a credential. The agent
+  # reads the code through an offline, read-only shell while a proxy holds its login. The browser
+  # runs as a separate user that holds the preview's access cookie and sign-in, which the agent
+  # can use but never read.
+  screenshots:
+    name: Screenshot the change
+    needs: screenshot-context
+    if: needs.screenshot-context.outputs.pr != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # Runs share one subscription login, and a refresh in one would invalidate another's. They
+    # queue instead of replacing each other, so previews of several pull requests all get a turn.
+    concurrency:
+      group: codex-subscription
+      queue: max
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      result: ${{ steps.codex.outputs.result }}
+    env:
+      PR: ${{ needs.screenshot-context.outputs.pr }}
+      HEAD_SHA: ${{ needs.screenshot-context.outputs.head_sha }}
+      PREVIEW_URL: ${{ needs.screenshot-context.outputs.preview_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: pr-screenshot-context-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/screenshot-context
+      - name: Recheck the queued commit
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ $(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '"\(.state) \(.head.sha)"') == "open $HEAD_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Prepare an isolated browser
+        id: browser
+        if: steps.current.outputs.current == 'true'
+        env:
+          BYPASS: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          PREVIEW_EMAIL: ${{ secrets.PREVIEW_LOGIN_EMAIL }}
+          PREVIEW_PASSWORD: ${{ secrets.PREVIEW_LOGIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          node=$(command -v node)
+          npm=$(command -v npm)
+          sudo useradd --create-home --shell /usr/sbin/nologin pr-screenshots
+          sudo chmod 700 /home/pr-screenshots
+          sudo env PATH="$(dirname "$node"):/usr/bin:/bin" "$npm" install --no-save --no-fund --prefix /opt/pr-screenshots-mcp @playwright/mcp@0.0.84
+          # No --with-deps: ubuntu-latest already has Chromium's libraries, and its apt mirror is flaky.
+          sudo env PLAYWRIGHT_BROWSERS_PATH=/opt/pr-screenshots-browsers \
+            "$node" /opt/pr-screenshots-mcp/node_modules/playwright/cli.js install chromium
+          sudo install -d -o pr-screenshots -g pr-screenshots -m 755 /srv/pr-screenshots
+          # Vercel login guards previews. The bypass secret buys a cookie for this one preview,
+          # which the browser starts with; the secret itself stays here.
+          cookie=""
+          if [[ -n $BYPASS ]]; then
+            cookie=$(curl -fsS -o /dev/null -D - -H "x-vercel-protection-bypass: $BYPASS" -H "x-vercel-set-bypass-cookie: true" "$PREVIEW_URL/" |
+              sed -n 's/^set-cookie: _vercel_jwt=\([^;]*\).*/\1/Ip' | head -1)
+            [[ -n $cookie ]] || { echo "::error::Vercel did not accept VERCEL_AUTOMATION_BYPASS_SECRET"; exit 1; }
+            echo "::add-mask::$cookie"
+          fi
+          state=$(mktemp)
+          jq -n --arg host "${PREVIEW_URL#https://}" --arg cookie "$cookie" '{origins: [], cookies: (if $cookie == "" then [] else [{
+            name: "_vercel_jwt", value: $cookie, domain: $host, path: "/", expires: (now + 3600 | floor),
+            httpOnly: true, secure: true, sameSite: "Lax"}] end)}' > "$state"
+          sudo install -o pr-screenshots -g pr-screenshots -m 600 "$state" /home/pr-screenshots/state.json
+          rm "$state"
+          # The agent types PREVIEW_EMAIL and PREVIEW_PASSWORD; Playwright MCP swaps in these values
+          # and redacts them from everything it returns.
+          sudo install -o pr-screenshots -g pr-screenshots -m 600 /dev/null /home/pr-screenshots/secrets.env
+          printf 'PREVIEW_EMAIL=%s\nPREVIEW_PASSWORD=%s\n' "$PREVIEW_EMAIL" "$PREVIEW_PASSWORD" |
+            sudo tee /home/pr-screenshots/secrets.env > /dev/null
+          jq -n --arg node "$node" '{mcpServers: {playwright: {
+            command: "sudo",
+            args: ["-n", "-u", "pr-screenshots", "env", "-i", "-C", "/srv/pr-screenshots",
+              "PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/home/pr-screenshots",
+              "PLAYWRIGHT_BROWSERS_PATH=/opt/pr-screenshots-browsers",
+              $node, "/opt/pr-screenshots-mcp/node_modules/@playwright/mcp/cli.js",
+              "--headless", "--isolated", "--browser", "chromium", "--viewport-size", "1440x900",
+              "--storage-state", "/home/pr-screenshots/state.json",
+              "--secrets", "/home/pr-screenshots/secrets.env",
+              "--output-dir", "/srv/pr-screenshots"]}}}' \
+            > "$RUNNER_TEMP/pr-screenshots-mcp.json"
+      # The agent gets a shell, so it runs as its own user that can read the pull request and
+      # nothing of the runner's: the login stays with the credential proxy, the runner's home is
+      # closed to other users, and its shell commands run in Codex's read-only, offline sandbox.
+      - name: Prepare isolated Codex user
+        id: codex-user
+        if: steps.current.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          npm install --global @openai/codex@0.164.0
+          install -d -m 700 "$RUNNER_TEMP/screenshot-codex"
+          sudo useradd --create-home --shell /usr/sbin/nologin codex-screenshots
+          sudo install -d -o codex-screenshots -g codex-screenshots -m 700 \
+            /home/codex-screenshots/.codex /srv/pr-screenshot-agent
+          # The pull request's files at this commit, without Git metadata. Nothing here runs them.
+          sudo install -d -o root -g root -m 755 /srv/pr-checkout
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$HEAD_SHA" | sudo tar -xz --strip-components=1 --no-same-owner -C /srv/pr-checkout
+          sudo install -m 644 "$RUNNER_TEMP/screenshot-context/full.diff" /srv/pr-checkout.diff
+          sudo chmod -R a+rX,go-w /srv/pr-checkout
+          chmod 700 "$HOME"
+          # Root-owned, fixed command: no arguments or environment from the agent.
+          {
+            echo '#!/bin/sh'
+            printf 'exec '
+            jq -r '.mcpServers.playwright | ([.command] + .args) | map(@sh) | join(" ")' "$RUNNER_TEMP/pr-screenshots-mcp.json"
+          } | sudo tee /opt/pr-screenshots-browser > /dev/null
+          sudo chmod 755 /opt/pr-screenshots-browser
+          sudo tee /etc/sudoers.d/codex-screenshots > /dev/null <<'SUDOERS'
+          codex-screenshots ALL=(root) NOPASSWD: /opt/pr-screenshots-browser ""
+          SUDOERS
+          sudo chmod 440 /etc/sudoers.d/codex-screenshots
+          sudo visudo -cf /etc/sudoers.d/codex-screenshots
+          jq '.mcpServers.playwright = {command: "sudo", args: ["-n", "/opt/pr-screenshots-browser"]}' \
+            "$RUNNER_TEMP/pr-screenshots-mcp.json" > "$RUNNER_TEMP/codex-mcp.json"
+          sudo python3 .github/scripts/pr-screenshot-codex.py "$RUNNER_TEMP/codex-mcp.json" /home/codex-screenshots/.codex 18899
+          sudo chown -R codex-screenshots:codex-screenshots /home/codex-screenshots/.codex
+          sudo chmod 600 /home/codex-screenshots/.codex/config.toml /home/codex-screenshots/.codex/schema.json
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Restore subscription login
+        id: auth
+        if: steps.codex-user.outputs.ready == 'true'
+        env:
+          CODEX_SUBSCRIPTION_AUTH: ${{ secrets.CODEX_SUBSCRIPTION_AUTH }}
+          GH_TOKEN: ${{ secrets.CODEX_AUTH_PAT }}
+        run: |
+          set -euo pipefail
+          auth="$RUNNER_TEMP/screenshot-codex/auth.json"
+          printf '%s' "$CODEX_SUBSCRIPTION_AUTH" | python3 .github/scripts/codex-subscription-auth.py "$auth"
+          # Verify write-back before the proxy can rotate the refresh token.
+          gh secret set CODEX_SUBSCRIPTION_AUTH --repo "$GITHUB_REPOSITORY" < "$auth"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          python3 .github/scripts/codex-credential-proxy.py refresh "$auth"
+          # Save a rotated login before anything can interrupt the run; the old one no longer works.
+          for attempt in 1 2 3 4 5; do
+            gh secret set CODEX_SUBSCRIPTION_AUTH --repo "$GITHUB_REPOSITORY" < "$auth" && break
+            (( attempt < 5 )) || { echo "::error::Could not save the refreshed subscription login"; exit 1; }
+            sleep $(( attempt * 10 ))
+          done
+          # A clean environment: the proxy serves the agent's requests, so it keeps no step secrets.
+          nohup env -i PATH="$PATH" python3 .github/scripts/codex-credential-proxy.py serve "$auth" 18899 \
+            > "$RUNNER_TEMP/screenshot-codex/proxy.log" 2>&1 &
+          for _ in $(seq 50); do
+            curl -s -o /dev/null http://127.0.0.1:18899/ && exit 0
+            sleep 0.2
+          done
+          echo "::error::The credential proxy did not start"
+          tail -n 20 "$RUNNER_TEMP/screenshot-codex/proxy.log"
+          exit 1
+      - name: Run Codex screenshot agent
+        id: codex
+        if: steps.auth.outputs.ready == 'true'
+        env:
+          CODEX_HOME: /home/codex-screenshots/.codex
+          MODEL: ${{ vars.PR_SCREENSHOT_MODEL }}
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/screenshot-codex/session.log"
+          codex=$(command -v codex)
+          args=()
+          [[ -z $MODEL ]] || args+=(--model "$MODEL")
+          # No inherited environment or credentials: the proxy adds the login to model requests.
+          status=0
+          {
+            cat .github/prompts/pr-screenshots.md
+            printf '\n'
+            cat "$RUNNER_TEMP/screenshot-context/context.txt"
+            printf '\n'
+            cat .github/prompts/pr-screenshots-shell.md
+          } | timeout --kill-after=30s 30m sudo -n -H -u codex-screenshots env -i \
+            PATH="$PATH" HOME=/home/codex-screenshots CODEX_HOME="$CODEX_HOME" \
+            "$codex" exec --ephemeral --skip-git-repo-check \
+            -C /srv/pr-screenshot-agent "${args[@]}" \
+            --output-schema "$CODEX_HOME/schema.json" --output-last-message /srv/pr-screenshot-agent/result.json - \
+            > "$log" 2>&1 || status=$?
+          if [[ $status -ne 0 ]]; then
+            echo "::error::Codex exited with status $status"
+            # Show only filtered error lines: the transcript may hold refreshed credentials or hostile text.
+            resume="$(openssl rand -hex 16)"
+            echo "::stop-commands::$resume"
+            grep -E '^(ERROR|Error|error)[: ]|^[0-9-]+T[0-9:.]+Z +ERROR |^Not inside a trusted directory' "$log" \
+              | grep -viE '[A-Za-z0-9+_=-]{24,}|token|bearer|secret|authoriz|cookie|password|eyJ' \
+              | tail -n 20 | cut -c1-300 || true
+            grep -E 'Error|Exception' "$RUNNER_TEMP/screenshot-codex/proxy.log" \
+              | grep -viE '[A-Za-z0-9+_=-]{24,}|token|bearer|secret|authoriz|cookie|password|eyJ' \
+              | tail -n 5 | sed 's/^/proxy: /' | cut -c1-300 || true
+            echo "::$resume::"
+            exit "$status"
+          fi
+          # Tool names and outcomes only, so an incomplete run says which step failed without echoing
+          # page text or the commands the agent ran.
+          grep -E '^mcp: [a-z_./]+( started| \(failed\)| \(completed\))?$|^ (succeeded|exited -?[0-9]+|failed) in [0-9.]+m?s:?$' "$log" \
+            | sed -E 's/^ (.*) in .*/shell: \1/' | tail -n 60 || true
+          result=$(sudo -n -u codex-screenshots head -c 65537 /srv/pr-screenshot-agent/result.json | jq -c .)
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+      - name: Remove subscription login, browser secrets and logs
+        if: always()
+        run: |
+          pkill -f codex-credential-proxy.py || true
+          sudo rm -rf /home/codex-screenshots/.codex /srv/pr-screenshot-agent /srv/pr-checkout /srv/pr-checkout.diff \
+            /home/pr-screenshots/state.json /home/pr-screenshots/secrets.env
+          rm -rf "$RUNNER_TEMP/screenshot-codex" "$RUNNER_TEMP/codex-mcp.json"
+      - name: Collect screenshots
+        if: steps.codex.outputs.result != ''
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/shots"
+          sudo find /srv/pr-screenshots -maxdepth 1 -type f -name '*.png' -size -5242881c -exec cp -t "$RUNNER_TEMP/shots" {} +
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.codex.outputs.result != ''
+        with:
+          name: pr-screenshots-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 3
+
+  # Trusted half: checks the agent's files and captions, stores the images, then rewrites only its
+  # own section of the description. Never runs anything the agent produced.
+  publish-screenshots:
+    name: Add screenshots to the pull request
+    needs: [screenshot-context, screenshots]
+    if: needs.screenshots.outputs.result != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        # An empty list uploads nothing; any other result must bring its files.
+        if: contains(needs.screenshots.outputs.result, '"file"')
+        with:
+          name: pr-screenshots-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shots
+      - name: Update the description
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.screenshot-context.outputs.pr }}
+          HEAD_SHA: ${{ needs.screenshot-context.outputs.head_sha }}
+          RESULT: ${{ needs.screenshots.outputs.result }}
+        run: |
+          set -euo pipefail
+          [[ $PR =~ ^[0-9]+$ ]] || { echo "Bad pull request number" >&2; exit 1; }
+          [[ $HEAD_SHA =~ ^[0-9a-f]{40}$ ]] || { echo "Bad commit" >&2; exit 1; }
+          # A blocked run leaves the description, and any earlier screenshots, as they are.
+          if jq -e '.complete == false' <<< "$RESULT" > /dev/null; then
+            echo "::warning::The agent could not screenshot the change: $(jq -r '.blocker' <<< "$RESULT" | tr -cd '[:alnum:][:space:].,:;()-' | cut -c1-200)"
+            exit 0
+          fi
+          shots="$RUNNER_TEMP/shots"
+          out="$RUNNER_TEMP/pr-screenshots-out"
+          mkdir -p "$shots"
+          key="pr/$PR/$HEAD_SHA"
+          # Images live on their own branch, so they need no storage service and never touch main.
+          python3 .github/scripts/pr-screenshots.py prepare "$RESULT" "$shots" \
+            "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/pr-screenshots/$key" "$HEAD_SHA" "$out"
+          if [[ -s $out/uploads.txt ]]; then
+            branch="$RUNNER_TEMP/pr-screenshots-branch"
+            git init -q "$branch"
+            cd "$branch"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            remote="https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+            if git fetch -q --depth 1 "$remote" pr-screenshots; then
+              git checkout -q -b pr-screenshots FETCH_HEAD
+            else
+              git checkout -q --orphan pr-screenshots
+            fi
+            mkdir -p "$key"
+            while IFS= read -r name; do cp "$shots/$name" "$key/$name"; done < "$out/uploads.txt"
+            git add "$key"
+            git commit -q -m "Screenshots for #$PR at ${HEAD_SHA::7}"
+            for attempt in 1 2 3; do
+              git push -q "$remote" HEAD:pr-screenshots && break
+              (( attempt < 3 )) || exit 1
+              git fetch -q --depth 1 "$remote" pr-screenshots && git rebase -q FETCH_HEAD
+            done
+            cd - > /dev/null
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > "$out/current.json"
+          if python3 .github/scripts/pr-screenshots.py obsolete "$out/current.json" "$HEAD_SHA"; then
+            echo "The pull request closed or has a newer commit; skipping."
+            exit 0
+          fi
+          jq -r '.body // ""' "$out/current.json" > "$out/body.md"
+          python3 .github/scripts/pr-screenshots.py splice "$out/body.md" "$out/section.md" > "$out/new.md"
+          if ! cmp -s "$out/body.md" "$out/new.md"; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$PR" -F body=@"$out/new.md" > /dev/null
+          fi
