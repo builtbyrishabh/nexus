@@ -24,9 +24,9 @@ export function mapRanking(
  * positional sums, so they can say "nothing here is about that". When even the best candidate
  * is below the floor the whole ranking is dropped, retrieval returns nothing, and the query path
  * refuses without a model call — deterministic, where the prompt-level rule was a coin flip on
- * near-misses ("finance person" vs "CFO"). Calibrated on cohere/rerank-v3.5 against the golden set
- * (2026-09-07, 31 videos): off-topic refusals top out at 0.13, the CFO near-miss at 0.38, the
- * weakest answerable question at 0.53. Results below the floor return no evidence to the agent,
+ * near-misses ("finance person" vs "CFO"). Calibrated on cohere/rerank-v5-fast against the golden
+ * set (2026-12-08, 47 videos): refusal cases top out at 0.39 (the CFO near-miss), the weakest
+ * answerable question scores 0.54. Results below the floor return no evidence to the agent,
  * which can reformulate, clarify, or explain that the catalog does not support the claim.
  * Recalibrate if RERANK_MODEL changes.
  */
