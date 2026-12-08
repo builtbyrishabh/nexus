@@ -2,13 +2,13 @@ import { Mastra } from "@mastra/core";
 import { Agent } from "@mastra/core/agent";
 import { Memory } from "@mastra/memory";
 import { PostgresStore } from "@mastra/pg";
-import { gateway } from "ai";
 
 import { env } from "~/env";
 import {
   nexusRequestContextSchema,
   type NexusRequestContext,
 } from "~/server/domain/source-library";
+import { gatewayModel } from "~/server/gateway-model";
 import { searchCreatorCatalog } from "~/server/mastra/search-tool";
 
 const NEXUS_INSTRUCTIONS = `You are Nexus. You answer questions about creators' YouTube catalogs, grounded strictly in what they actually said on video.
@@ -59,7 +59,7 @@ export const storage = new PostgresStore({
   connectionString: env.DATABASE_URL,
 });
 
-const model = gateway(env.GEN_MODEL);
+const model = gatewayModel(env.GEN_MODEL);
 
 /** One native memory instance owns thread persistence, recall, and title generation. */
 export const nexusMemory = new Memory({
