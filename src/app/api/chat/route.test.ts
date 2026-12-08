@@ -123,7 +123,6 @@ describe("POST /api/chat", () => {
 
     expect(response.status).toBe(404);
     expect(mocks.consumeDailyQuota).not.toHaveBeenCalled();
-    expect(mocks.loadSourceLibrary).not.toHaveBeenCalled();
     expect(mocks.handleChatStream).not.toHaveBeenCalled();
   });
 
@@ -134,7 +133,41 @@ describe("POST /api/chat", () => {
 
     expect(response.status).toBe(429);
     expect(mocks.consumeDailyQuota).toHaveBeenCalledWith("user-1", "chat");
-    expect(mocks.loadSourceLibrary).not.toHaveBeenCalled();
+    expect(mocks.handleChatStream).not.toHaveBeenCalled();
+  });
+
+  it("reads the source library while the ownership check is in flight", async () => {
+    let resolveOwner!: () => void;
+    mocks.assertThreadOwner.mockReturnValue(
+      new Promise<void>((resolve) => (resolveOwner = resolve)),
+    );
+
+    const pending = POST(request());
+    await vi.waitFor(() =>
+      expect(mocks.loadSourceLibrary).toHaveBeenCalledWith("user-1"),
+    );
+    expect(mocks.consumeDailyQuota).not.toHaveBeenCalled();
+
+    resolveOwner();
+    expect((await pending).status).toBe(200);
+    expect(mocks.consumeDailyQuota).toHaveBeenCalledWith("user-1", "chat");
+  });
+
+  it("keeps not found when the library read also fails", async () => {
+    mocks.assertThreadOwner.mockRejectedValue(
+      new TRPCError({ code: "NOT_FOUND" }),
+    );
+    mocks.loadSourceLibrary.mockRejectedValue(new Error("db down"));
+
+    expect((await POST(request())).status).toBe(404);
+    expect(mocks.consumeDailyQuota).not.toHaveBeenCalled();
+  });
+
+  it("does not hide unexpected ownership failures", async () => {
+    mocks.assertThreadOwner.mockRejectedValue(new Error("db down"));
+
+    await expect(POST(request())).rejects.toThrow("db down");
+    expect(mocks.consumeDailyQuota).not.toHaveBeenCalled();
     expect(mocks.handleChatStream).not.toHaveBeenCalled();
   });
 });
