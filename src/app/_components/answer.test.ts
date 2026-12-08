@@ -128,6 +128,26 @@ describe("AnswerText", () => {
     expect(html).not.toContain('href="https://youtu.be/abc?t=65"');
   });
 
+  it("renders bare and grouped evidence IDs the model writes without cite:", () => {
+    const ids = [
+      "459bbd2d-98ab-4682-acd9-a33ae1a702f8",
+      "6a24b90a-b65d-41ca-820e-8be772840148",
+    ];
+    const citations = new Map(
+      ids.map((citationId) => [citationId, { ...citation, citationId }]),
+    );
+    const html = renderToStaticMarkup(
+      createElement(AnswerText, {
+        text: `Repairs win [${ids[0]}]. Volume compounds [${ids[0]}, ${ids[1]}].`,
+        citations,
+      }),
+    );
+
+    expect(html).toContain('aria-label="Open source 1"');
+    expect(html).toContain('aria-label="Open source 2"');
+    expect(html).not.toContain(ids[0]!.slice(0, 8));
+  });
+
   it("hides unresolved internal markers from older messages", () => {
     const html = renderToStaticMarkup(
       createElement(AnswerText, {

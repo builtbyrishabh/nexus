@@ -26,6 +26,7 @@ import {
 import { api } from "~/trpc/react";
 import { CHAT_LENGTH_ERROR, CHAT_QUOTA_ERROR } from "~/lib/chat-limits";
 import { track } from "~/lib/telemetry/client";
+import { expandCitationIds } from "~/server/domain/citations";
 
 /** One live AI SDK conversation, keyed by its persisted Mastra thread. */
 export function ChatConversation({
@@ -100,14 +101,14 @@ export function ChatConversation({
     status === "submitted" && messages.at(-1)?.role === "user";
   const citations = useMemo(() => citationRegistry(messages), [messages]);
 
-  async function copyAnswer(message: UIMessage, turnId: string) {
+  async function copyAnswer(messageId: string, answer: string, turnId: string) {
     try {
-      await navigator.clipboard.writeText(copyableAnswerText(textOf(message)));
+      await navigator.clipboard.writeText(copyableAnswerText(answer));
     } catch {
       return;
     }
     track("answer_copied", { thread_id: threadId, turn_id: turnId });
-    setCopiedId(message.id);
+    setCopiedId(messageId);
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
     }
@@ -125,7 +126,10 @@ export function ChatConversation({
       <Conversation className="min-h-0 min-w-0">
         <ConversationContent className="mx-auto w-full max-w-[52rem] gap-7 px-4 py-8 md:px-6">
           {messages.map((message, index) => {
-            const answer = textOf(message);
+            const answer =
+              message.role === "assistant"
+                ? expandCitationIds(textOf(message), citations.keys())
+                : textOf(message);
             const isCurrentAssistant =
               message.role === "assistant" &&
               message.id === messages.at(-1)?.id;
@@ -175,7 +179,9 @@ export function ChatConversation({
                     <MessageActions>
                       <MessageAction
                         tooltip={copiedId === message.id ? "Copied" : "Copy answer"}
-                        onClick={() => void copyAnswer(message, turn.turn_id)}
+                        onClick={() =>
+                          void copyAnswer(message.id, answer, turn.turn_id)
+                        }
                       >
                         {copiedId === message.id ? <Check /> : <Copy />}
                       </MessageAction>

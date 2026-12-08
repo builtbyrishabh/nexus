@@ -26,6 +26,74 @@ export const catalogSearchResultSchema = z.object({
 export type CatalogEvidence = z.infer<typeof catalogEvidenceSchema>;
 export type CatalogSearchResult = z.infer<typeof catalogSearchResultSchema>;
 
+/**
+ * One cited ID: the instructed `cite:<id>`, or a bare chunk UUID, which the model sometimes writes
+ * without the prefix. Only the UUID shape counts without `cite:`, so ordinary Markdown brackets
+ * stay prose.
+ */
+const CITED_ID = String.raw`(?:cite:)?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?<=cite:)[^\]\s,]+)`;
+const citedId = new RegExp(CITED_ID, "g");
+/**
+ * One inline marker with its leading whitespace: `[cite:a]`, `[a]`, or `[a, cite:b]`. A bracket
+ * followed by `(` is a Markdown link, not a marker.
+ */
+const citationMarker = new RegExp(
+  String.raw`\s*\[${CITED_ID}(?:,\s*${CITED_ID})*\](?!\()`,
+  "g",
+);
+
+function markerIds(marker: string): string[] {
+  return [...marker.matchAll(citedId)].map((match) => match[1]!);
+}
+
+/**
+ * The one citation parser, shared by the answer UI and the eval. Replaces each inline marker with
+ * `render(ids)`, where `ids` are the evidence IDs that marker cites, in order.
+ */
+export function replaceCitations(
+  text: string,
+  render: (ids: string[]) => string,
+): string {
+  return text.replace(citationMarker, (marker) => render(markerIds(marker)));
+}
+
+/** Every evidence ID cited in `text`, in reading order, repeats included. */
+export function citationIds(text: string): string[] {
+  return [...text.matchAll(citationMarker)].flatMap(([marker]) =>
+    markerIds(marker),
+  );
+}
+
+const WRITTEN_ID = String.raw`[0-9a-f]{8}(?:-[0-9a-f]+)*`;
+const writtenId = new RegExp(String.raw`\b${WRITTEN_ID}\b`, "g");
+/** Brackets that hold nothing but a list of IDs, however the model wrote them. */
+const writtenMarker = new RegExp(
+  String.raw`\[(?:cite:)?${WRITTEN_ID}(?:,\s*(?:cite:)?${WRITTEN_ID})*\](?!\()`,
+  "g",
+);
+
+/**
+ * Restore bracketed evidence IDs the model miscopied: shortened to their first eight characters
+ * (`[459bbd2d]`), or with the end of another ID. Only an ID whose first eight characters match
+ * exactly one of `evidenceIds` is restored, so other bracketed text stays prose.
+ * Run this on an answer before parsing its citations.
+ */
+export function expandCitationIds(
+  text: string,
+  evidenceIds: Iterable<string>,
+): string {
+  const ids = new Set(evidenceIds);
+  return text.replace(writtenMarker, (marker) =>
+    marker.replace(writtenId, (written) => {
+      if (ids.has(written)) return written;
+      const matches = [...ids].filter((id) =>
+        id.startsWith(written.slice(0, 8)),
+      );
+      return matches.length === 1 ? matches[0]! : written;
+    }),
+  );
+}
+
 /** Seconds → "m:ss" or "h:mm:ss". */
 export function formatTimestamp(totalSec: number): string {
   const s = Math.max(0, Math.floor(totalSec));
