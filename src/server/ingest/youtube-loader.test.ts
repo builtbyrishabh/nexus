@@ -122,6 +122,8 @@ vi.mock("youtubei.js", () => ({
   Innertube: { create: (opts?: unknown) => mocks.create(opts) },
 }));
 vi.mock("ai", () => ({ transcribe: mocks.transcribe }));
+// Retry and re-check pauses are real waits in production; skip them here.
+vi.mock("node:timers/promises", () => ({ setTimeout: async () => undefined }));
 
 const ref = { kind: "youtube_video", externalId: "UF8uR6Z6KLc" } as const;
 
@@ -168,9 +170,10 @@ describe("loadTranscript — captions first, STT only behind every guard", () =>
     expect(mocks.transcribe).not.toHaveBeenCalled();
   });
 
-  it("no caption tracks + flag off → fails before audio download", async () => {
+  it("no caption tracks + flag off → confirms once, then fails before audio download", async () => {
     videoOf(60);
     await expect(youtubeLoader.loadTranscript(ref)).rejects.toThrow(/TRANSCRIBE_FALLBACK=true/);
+    expect(mocks.getBasicInfo).toHaveBeenCalledTimes(2);
     expect(mocks.download).not.toHaveBeenCalled();
     expect(mocks.transcribe).not.toHaveBeenCalled();
   });
@@ -211,6 +214,20 @@ describe("loadTranscript — captions first, STT only behind every guard", () =>
     expect(mocks.transcribe).toHaveBeenCalledTimes(1);
     expect(Array.from(mocks.transcribe.mock.calls[0]![0].audio as Uint8Array)).toEqual([1, 2, 3]);
     stderr.mockRestore();
+  });
+
+  it("tracks missing only on the first lookup → captions, nothing paid", async () => {
+    mocks.env.TRANSCRIBE_FALLBACK = true;
+    mocks.getBasicInfo.mockResolvedValueOnce({
+      playability_status: { status: "OK" },
+      captions: { caption_tracks: [] },
+    });
+    mocks.fetchTranscript.mockResolvedValue([{ text: "hi", offset: 0, duration: 1 }]);
+
+    await expect(youtubeLoader.loadTranscript(ref)).resolves.toMatchObject({ provenance: "captions" });
+    expect(mocks.getBasicInfo).toHaveBeenCalledTimes(2);
+    expect(mocks.download).not.toHaveBeenCalled();
+    expect(mocks.transcribe).not.toHaveBeenCalled();
   });
 
   it("an empty caption track fails without starting paid transcription", async () => {

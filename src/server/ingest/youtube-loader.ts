@@ -171,11 +171,11 @@ async function innertubeMeta(videoId: string): Promise<VideoMeta | undefined> {
   }
 }
 
-/** Only a playable video with no caption tracks may use paid speech-to-text. */
-async function fetchCaptions(videoId: string): Promise<Segment[] | undefined> {
-  if (env.SUPADATA_API_KEY) {
-    return fetchSupadataCaptions(videoId, env.SUPADATA_API_KEY);
-  }
+/** Pause before confirming an empty caption-track list with a fresh player lookup. */
+const NO_CAPTIONS_RECHECK_MS = 2_000;
+
+/** Whether YouTube lists caption tracks for the video; throws if the player refuses it. */
+async function hasCaptionTracks(videoId: string): Promise<boolean> {
   const info = await (await getInnertube()).getBasicInfo(videoId, { client: AUDIO_CLIENT });
   const playability = info.playability_status;
   if (playability?.status !== "OK") {
@@ -183,8 +183,22 @@ async function fetchCaptions(videoId: string): Promise<Segment[] | undefined> {
       `${videoId}: YouTube player returned ${playability?.status ?? "UNKNOWN"}${playability?.reason ? ` (${playability.reason})` : ""}`,
     );
   }
-  const tracks = info.captions?.caption_tracks;
-  if (!tracks?.length) return undefined;
+  return Boolean(info.captions?.caption_tracks?.length);
+}
+
+/**
+ * Only a playable video with no caption tracks may use paid speech-to-text. The player
+ * occasionally omits the tracks of a captioned video (seen on a Short), so an empty list
+ * is confirmed with one fresh lookup before it counts.
+ */
+async function fetchCaptions(videoId: string): Promise<Segment[] | undefined> {
+  if (env.SUPADATA_API_KEY) {
+    return fetchSupadataCaptions(videoId, env.SUPADATA_API_KEY);
+  }
+  if (!(await hasCaptionTracks(videoId))) {
+    await delay(NO_CAPTIONS_RECHECK_MS);
+    if (!(await hasCaptionTracks(videoId))) return undefined;
+  }
 
   let httpFailure: string | undefined;
   const transcriptFetch: typeof fetch = async (input, init) => {
