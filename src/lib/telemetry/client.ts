@@ -23,27 +23,30 @@ export function captureClientException(error: unknown): void {
 
 /**
  * Our URLs carry prompts: `/chats?q=…`, and Clerk's `/sign-in?redirect_url=…` that wraps it. Cut
- * the query and hash from every app URL an event or person property holds (`$current_url`,
- * `$referrer`, their `$initial_*` and `$session_entry_*` forms), keeping origin and path. Event
- * properties carry thread and turn IDs, so nothing an analysis needs lives in the query.
+ * the query and hash from every app URL an event holds, at any depth (`$current_url`, `$referrer`,
+ * their `$initial_*` and `$session_entry_*` forms, and the page URL inside each Web Vitals metric),
+ * keeping origin and path. Events carry thread and turn IDs, so nothing an analysis needs is lost.
  */
 export function withoutAppUrlQueries(
   event: CaptureResult,
   origin: string,
 ): CaptureResult {
-  const strip = (properties: Properties): Properties =>
-    Object.fromEntries(
-      Object.entries(properties).map(([key, value]) => [
-        key,
-        typeof value === "string" && value.startsWith(origin)
-          ? value.split(/[?#]/, 1)[0]
-          : value,
-      ]),
-    );
+  const strip = (value: unknown): unknown => {
+    if (typeof value === "string") {
+      return value.startsWith(origin) ? value.split(/[?#]/, 1)[0] : value;
+    }
+    if (Array.isArray(value)) return value.map(strip);
+    if (value && typeof value === "object") {
+      return Object.fromEntries(
+        Object.entries(value).map(([key, nested]) => [key, strip(nested)]),
+      );
+    }
+    return value;
+  };
   return {
     ...event,
-    properties: strip(event.properties),
-    ...(event.$set && { $set: strip(event.$set) }),
-    ...(event.$set_once && { $set_once: strip(event.$set_once) }),
+    properties: strip(event.properties) as Properties,
+    ...(event.$set && { $set: strip(event.$set) as Properties }),
+    ...(event.$set_once && { $set_once: strip(event.$set_once) as Properties }),
   };
 }

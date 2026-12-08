@@ -20,8 +20,12 @@ if (env.NEXT_PUBLIC_POSTHOG_KEY) {
     capture_dead_clicks: false,
     capture_heatmaps: false,
     disable_session_recording: true,
-    // Masks third-party click IDs and UTM values in URLs; app URLs lose their whole query below.
+    // Nexus uses no feature flags. The flags request carries person properties (initial URL and
+    // referrer) that `before_send` never sees.
+    advanced_disable_flags: true,
+    // A first line for prompts in URLs; `before_send` then cuts every app URL's query.
     mask_personal_data_properties: true,
+    custom_personal_data_properties: ["q", "redirect_url"],
     // Lets the server attach request errors to this browser's person and session.
     tracing_headers: [window.location.hostname],
     // Tags are applied per event, not `register()`ed, so `reset()` on sign-out can't drop them.

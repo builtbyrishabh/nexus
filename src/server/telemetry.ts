@@ -20,6 +20,10 @@ const posthog = env.NEXT_PUBLIC_POSTHOG_KEY
   ? new PostHog(env.NEXT_PUBLIC_POSTHOG_KEY, {
       host: env.NEXT_PUBLIC_POSTHOG_HOST,
       waitUntil: after,
+      // `onRequestError` holds a Route Handler's 500 until the flush settles, so a stalled PostHog
+      // may delay it by about 4 s at most (two 2 s attempts), not the SDK's default of tens.
+      requestTimeout: 2_000,
+      captureMaxRetries: 1,
       beforeSend: (event) => ({
         ...event,
         properties: outgoingProperties(event.properties),
