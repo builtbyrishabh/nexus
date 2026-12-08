@@ -28,7 +28,9 @@ vi.mock("~/server/domain/source-library", () => ({
   loadSourceLibrary: mocks.loadSourceLibrary,
 }));
 
-const { runEvalSuite } = await import("~/server/evals/run");
+const { citationsMatchEvidence, runEvalSuite } = await import(
+  "~/server/evals/run"
+);
 
 describe("runEvalSuite", () => {
   beforeEach(() => {
@@ -120,5 +122,15 @@ describe("runEvalSuite", () => {
     expect(results[0]?.citationsValid).toBe(false);
     expect(summary.failures).toContain("citationAccuracy");
     expect(summary.passed).toBe(false);
+  });
+});
+
+describe("citationsMatchEvidence", () => {
+  const id = "459bbd2d-98ab-4682-acd9-a33ae1a702f8";
+  const evidence = [{ ...citation, citationId: id }];
+
+  it("accepts the bare evidence ID the UI also renders", () => {
+    expect(citationsMatchEvidence(`Grounded [${id}].`, evidence)).toBe(true);
+    expect(citationsMatchEvidence("No citation.", evidence)).toBe(false);
   });
 });
