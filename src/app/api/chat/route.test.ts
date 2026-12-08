@@ -31,7 +31,8 @@ vi.mock("~/server/mastra", () => ({
 vi.mock("~/server/chat/threads", () => ({
   assertThreadOwner: mocks.assertThreadOwner,
 }));
-vi.mock("~/server/domain/source-library", () => ({
+vi.mock("~/server/domain/source-library", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/server/domain/source-library")>()),
   loadSourceLibrary: mocks.loadSourceLibrary,
 }));
 vi.mock("~/server/usage-quota", () => ({

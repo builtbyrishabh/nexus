@@ -41,19 +41,20 @@ type Evidence = {
 };
 
 type CatalogEvidence = {
+  n: number; // unique within one answer, from 1 to 999
   citationId: string;
   text: string; // model-ready context + source text
-  rawText?: string; // exact source text; absent on older persisted payloads
+  rawText?: string; // exact source text
   context?: string; // generated retrieval context
   title: string;
-  author?: string | null; // optional for citation payloads persisted before attribution shipped
+  author?: string | null;
   url: string;
   startSec?: number;
   timestamp?: string;
 };
 ```
 
-`Evidence` is the internal retrieval result. `CatalogEvidence` is the structured tool output shared with the model, persisted memory, eval harness, and browser.
+`Evidence` is the internal retrieval result. `CatalogEvidence` is the structured tool output used by memory, eval, and the browser. Mastra projects it into compact text for the model.
 
 ## Storage
 
@@ -104,9 +105,9 @@ searchCreatorCatalog({ query }): Promise<{
 }>;
 ```
 
-The tool converts `Evidence.chunkId` to `CatalogEvidence.citationId` and carries the source's
-stored author and title so the model can attribute the answer without inferring identity. The
-stable identifier replaces positional citation numbering.
+A counter in the request context assigns each result its number, including across parallel
+searches. The tool keeps `Evidence.chunkId` as `CatalogEvidence.citationId` for deduplication.
+Mastra's `toModelOutput` sends the number, title, author, timestamp, and evidence text to the model.
 
 ## Chat HTTP boundary
 
@@ -131,18 +132,11 @@ There is no application-level ask function, history window, persistence callback
 
 ## Citation rendering
 
-The model writes `[cite:<citationId>]` after the supported claim. The UI reads completed native tool parts, validates each output with `catalogSearchResultSchema`, and builds:
-
-```ts
-ReadonlyMap<string, CatalogEvidence>
-```
-
-The renderer resolves a marker through this map and displays a compact per-answer citation number.
-An unresolved marker stays visible as plain text so a model error is observable. Each completed
-answer lists only its cited evidence in a Sources footer, deduplicated and grouped by video. Inline
-citations and footer moments open the same responsive source detail view: a right drawer on desktop
-and bottom sheet on mobile. The drawer displays `rawText` as the transcript quote, labels generated
-`context` separately, and links to the source timestamp.
+The model writes `[n]` after a supported claim. Each assistant message builds a
+`ReadonlyMap<number, CatalogEvidence>` from its own completed search outputs. The renderer
+omits unresolved markers and numbers the controls by first mention. The footer lists only cited
+evidence, deduplicated by chunk and grouped by video. Inline controls and footer moments open
+the source detail, which quotes `rawText`, labels generated `context`, and links to the timestamp.
 
 ## Evaluation contract
 
@@ -150,6 +144,6 @@ The golden set contains answerable and unsupported questions. Each case executes
 
 - Answerable cases receive faithfulness, answer relevancy, and context precision scores.
 - Unsupported cases are checked semantically for an appropriate evidence-based decline.
-- Answerable cases must cite at least one returned evidence ID, with no unresolved IDs.
+- Answerable cases must cite at least one number, and every cited number must resolve to that run's search results.
 - A wrongful decline on an answerable case receives zero axis scores.
 - The eval harness has no creator-scope or rerank comparison mode.

@@ -1,49 +1,36 @@
 "use client";
 
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
-import { type ComponentProps, useEffect, useRef, useState } from "react";
+import { type ComponentProps, memo, useEffect, useRef, useState } from "react";
 
 import { MessageResponse } from "~/components/ai-elements/message";
 import {
   catalogSearchResultSchema,
-  citationIds,
-  replaceCitations,
+  mapCitations,
+  parseCitations,
   type CatalogEvidence,
 } from "~/server/domain/citations";
 
-/** Index completed native search-tool outputs once for the whole conversation. */
+/** Index completed search outputs from this assistant message. */
 export function citationRegistry(
-  messages: UIMessage[],
-): ReadonlyMap<string, CatalogEvidence> {
-  const citations = new Map<string, CatalogEvidence>();
+  message: UIMessage,
+): ReadonlyMap<number, CatalogEvidence> {
+  const citations = new Map<number, CatalogEvidence>();
+  if (message.role !== "assistant") return citations;
 
-  for (const message of messages) {
-    if (message.role !== "assistant") continue;
-    for (const part of message.parts) {
-      if (
-        !isToolUIPart(part) ||
-        getToolName(part) !== "searchCreatorCatalog" ||
-        part.state !== "output-available"
-      ) {
-        continue;
-      }
+  for (const part of message.parts) {
+    if (
+      !isToolUIPart(part) ||
+      getToolName(part) !== "searchCreatorCatalog" ||
+      part.state !== "output-available"
+    ) {
+      continue;
+    }
 
-      const result = catalogSearchResultSchema.safeParse(part.output);
-      if (!result.success) continue;
-      for (const evidence of result.data.evidence) {
-        const existing = citations.get(evidence.citationId);
-        if (!existing) {
-          citations.set(evidence.citationId, evidence);
-          continue;
-        }
-
-        citations.set(evidence.citationId, {
-          ...existing,
-          rawText: existing.rawText ?? evidence.rawText,
-          context: existing.context ?? evidence.context,
-          author: existing.author ?? evidence.author,
-        });
-      }
+    const result = catalogSearchResultSchema.safeParse(part.output);
+    if (!result.success) continue;
+    for (const evidence of result.data.evidence) {
+      if (!citations.has(evidence.n)) citations.set(evidence.n, evidence);
     }
   }
 
@@ -58,24 +45,18 @@ export function textOf(message: UIMessage): string {
     .join("");
 }
 
-/** Plain answer text for the clipboard; citation markers are UI metadata, not prose. */
-export function copyableAnswerText(text: string): string {
-  return replaceCitations(text, () => "");
-}
-
-/** Resolve only the unique evidence IDs actually referenced by one answer. */
+/** Resolve cited chunks in order of first mention. */
 export function citedSources(
   text: string,
-  citations: ReadonlyMap<string, CatalogEvidence>,
+  citations: ReadonlyMap<number, CatalogEvidence>,
 ): CatalogEvidence[] {
   const sources: CatalogEvidence[] = [];
   const seen = new Set<string>();
 
-  for (const citationId of citationIds(text)) {
-    if (seen.has(citationId)) continue;
-    const citation = citations.get(citationId);
-    if (!citation) continue;
-    seen.add(citationId);
+  for (const { n } of parseCitations(text)) {
+    const citation = citations.get(n);
+    if (!citation || seen.has(citation.citationId)) continue;
+    seen.add(citation.citationId);
     sources.push(citation);
   }
 
@@ -289,18 +270,17 @@ export function SourceDetail({
 }
 
 /** One assistant answer with its cited-only footer and on-demand source detail. */
-export function CitedAnswer({
-  text,
-  citations,
+export const CitedAnswer = memo(function CitedAnswer({
+  message,
   showSources = true,
 }: {
-  text: string;
-  citations: ReadonlyMap<string, CatalogEvidence>;
+  message: UIMessage;
   showSources?: boolean;
 }) {
   const [selectedSource, setSelectedSource] =
     useState<CatalogEvidence | null>(null);
-  const sources = citedSources(text, citations);
+  const text = textOf(message);
+  const citations = citationRegistry(message);
 
   return (
     <>
@@ -310,7 +290,10 @@ export function CitedAnswer({
         onCitationClick={setSelectedSource}
       />
       {showSources && (
-        <SourcesFooter sources={sources} onSourceClick={setSelectedSource} />
+        <SourcesFooter
+          sources={citedSources(text, citations)}
+          onSourceClick={setSelectedSource}
+        />
       )}
       {selectedSource && (
         <SourceDetail
@@ -320,35 +303,30 @@ export function CitedAnswer({
       )}
     </>
   );
-}
+});
 
-/** Render stable citation IDs as compact controls while leaving ordinary prose untouched. */
+/** Render citation chips in order of first mention within the answer. */
 export function AnswerText({
   text,
   citations,
   onCitationClick,
 }: {
   text: string;
-  citations: ReadonlyMap<string, CatalogEvidence>;
+  citations: ReadonlyMap<number, CatalogEvidence>;
   onCitationClick?: (citation: CatalogEvidence) => void;
 }) {
+  const sources = citedSources(text, citations);
   const citationNumbers = new Map(
-    citedSources(text, citations).map((citation, index) => [
-      citation.citationId,
-      index + 1,
-    ]),
+    sources.map((citation, index) => [citation.citationId, index + 1]),
   );
   const citationPrefix = "https://nexus.local/citation/";
-  const markdown = replaceCitations(text, (ids) =>
-    ids
-      .map((id) => {
-        const number = citationNumbers.get(id);
-        return number
-          ? `[${number}](${citationPrefix}${encodeURIComponent(id)})`
-          : "";
-      })
-      .join(""),
-  );
+  // Keep Streamdown from completing a citation in progress as a Markdown link.
+  const hasPartialCitation = /\[[1-9]\d{0,2}$/.test(text);
+  const markdown = mapCitations(text, (n) => {
+    const citation = citations.get(n);
+    const number = citation && citationNumbers.get(citation.citationId);
+    return number ? `[${number}](${citationPrefix}${number})` : "";
+  });
 
   function AnswerLink({
     href,
@@ -357,12 +335,9 @@ export function AnswerText({
     ...props
   }: ComponentProps<"a"> & { node?: unknown }) {
     if (href?.startsWith(citationPrefix)) {
-      const citationId = decodeURIComponent(href.slice(citationPrefix.length));
-      const citation = citations.get(citationId);
-      const citationNumber = citation
-        ? citationNumbers.get(citation.citationId)
-        : undefined;
-      if (citation && citationNumber) {
+      const citationNumber = Number(href.slice(citationPrefix.length));
+      const citation = sources[citationNumber - 1];
+      if (citation) {
         return (
           <button
             type="button"
@@ -386,9 +361,10 @@ export function AnswerText({
 
   return (
     <MessageResponse
-      key={[...citationNumbers.keys()].join(":")}
+      key={sources.map(({ citationId }) => citationId).join(":")}
       className="min-w-0 [overflow-wrap:anywhere] text-[0.975rem] leading-7 [&_[data-streamdown=table]]:max-w-full"
       components={{ a: AnswerLink }}
+      remend={hasPartialCitation ? { links: false, images: false } : undefined}
     >
       {markdown}
     </MessageResponse>

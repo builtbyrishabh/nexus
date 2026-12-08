@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { RequestContext } from "@mastra/core/request-context";
+import type { RequestContext } from "@mastra/core/request-context";
 
-import type { NexusRequestContext } from "~/server/domain/source-library";
+import { createNexusRequestContext } from "~/server/domain/source-library";
 
 vi.mock("~/env", () => ({
   env: {
@@ -36,10 +36,10 @@ describe("Nexus agent configuration", () => {
   it("sets a concise, natural, multi-search answer contract", async () => {
     const instructions = await mastraModule.nexusAgent.getInstructions();
     expect(instructions).toEqual(expect.any(String));
-    expect(instructions).toContain("[cite:<citationId>]");
+    expect(instructions).toContain("e.g. [2]");
     expect(instructions).toContain("more than once");
     expect(instructions).not.toContain("exactly once");
-    expect(instructions).toContain("complete citationId");
+    expect(instructions).toContain("multiple sources as [2][5]. Use only numbers from searches made for this answer.");
     expect(instructions).toContain("one to three short paragraphs");
     expect(instructions).toContain("under 150 words");
     expect(instructions).toContain("Synthesize the evidence");
@@ -48,13 +48,13 @@ describe("Nexus agent configuration", () => {
   });
 
   it("shows only the request's available creators in its instructions", async () => {
-    const requestContext = new RequestContext<NexusRequestContext>();
-    requestContext.set("userId", "user-1");
-    requestContext.set("hasSources", true);
-    requestContext.set("allowedCreators", [
-      { handle: "alex", displayName: "Alex Hormozi" },
-      { handle: "naval", displayName: "Naval Ravikant" },
-    ]);
+    const requestContext = createNexusRequestContext("user-1", {
+      hasSources: true,
+      allowedCreators: [
+        { handle: "alex", displayName: "Alex Hormozi" },
+        { handle: "naval", displayName: "Naval Ravikant" },
+      ],
+    });
 
     const instructions = await mastraModule.nexusAgent.getInstructions({
       requestContext: requestContext as unknown as RequestContext,
@@ -66,10 +66,10 @@ describe("Nexus agent configuration", () => {
   });
 
   it("describes an empty source library", async () => {
-    const requestContext = new RequestContext<NexusRequestContext>();
-    requestContext.set("userId", "user-1");
-    requestContext.set("hasSources", false);
-    requestContext.set("allowedCreators", []);
+    const requestContext = createNexusRequestContext("user-1", {
+      hasSources: false,
+      allowedCreators: [],
+    });
 
     const instructions = await mastraModule.nexusAgent.getInstructions({
       requestContext: requestContext as unknown as RequestContext,

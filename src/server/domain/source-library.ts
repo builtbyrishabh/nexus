@@ -1,8 +1,10 @@
+import { RequestContext } from "@mastra/core/request-context";
 import { and, desc, eq, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { db } from "~/server/db";
 import { source, userSource } from "~/server/db/schema";
+import { CitationCounter } from "~/server/domain/citations";
 import { PUBLIC_CREATOR_HANDLE } from "~/server/domain/source-access";
 
 export const allowedCreatorSchema = z.object({
@@ -16,9 +18,21 @@ export const nexusRequestContextSchema = z.object({
   userId: z.string().min(1),
   hasSources: z.boolean(),
   allowedCreators: z.array(allowedCreatorSchema),
+  citationCounter: z.instanceof(CitationCounter),
 });
 
 export type NexusRequestContext = z.infer<typeof nexusRequestContextSchema>;
+type SourceLibrary = Pick<NexusRequestContext, "hasSources" | "allowedCreators">;
+
+/** Supply one agent invocation with the user's library and its own citation numbers. */
+export function createNexusRequestContext(userId: string, library: SourceLibrary) {
+  return new RequestContext<NexusRequestContext>([
+    ["userId", userId],
+    ["hasSources", library.hasSources],
+    ["allowedCreators", library.allowedCreators],
+    ["citationCounter", new CitationCounter()],
+  ]);
+}
 
 /** Give one user access to a canonical source without duplicating its content. */
 export async function attachSourceToUser(
@@ -176,7 +190,7 @@ export async function listLibraryCreators(userId: string) {
 /** Load the searchable-library facts available to this user. */
 export async function loadSourceLibrary(
   userId: string,
-): Promise<Pick<NexusRequestContext, "hasSources" | "allowedCreators">> {
+): Promise<SourceLibrary> {
   const rows = await db
     .select({
       handle: source.creatorHandle,

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const citation = {
+  n: 1,
   citationId: "chunk-1",
   text: "Catalog evidence",
   title: "Example video",
@@ -24,7 +25,8 @@ vi.mock("~/server/evals/score", () => ({
   scoreAnswer: mocks.scoreAnswer,
   assessUnsupportedAnswer: mocks.assessUnsupportedAnswer,
 }));
-vi.mock("~/server/domain/source-library", () => ({
+vi.mock("~/server/domain/source-library", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/server/domain/source-library")>()),
   loadSourceLibrary: mocks.loadSourceLibrary,
 }));
 
@@ -45,7 +47,7 @@ describe("runEvalSuite", () => {
       text:
         messages.at(-1)?.content === "unsupported"
           ? "The catalog does not provide enough evidence."
-          : "A grounded answer [cite:chunk-1].",
+          : "A grounded answer [1].",
       toolResults: [
         {
           type: "tool-result",
@@ -98,7 +100,7 @@ describe("runEvalSuite", () => {
 
   it("fails the run when an answer cites evidence that was not returned", async () => {
     mocks.generate.mockResolvedValue({
-      text: "A grounded-sounding answer [cite:missing].",
+      text: "A grounded-sounding answer [1][7].",
       toolResults: [
         {
           payload: {
@@ -126,11 +128,11 @@ describe("runEvalSuite", () => {
 });
 
 describe("citationsMatchEvidence", () => {
-  const id = "459bbd2d-98ab-4682-acd9-a33ae1a702f8";
-  const evidence = [{ ...citation, citationId: id }];
+  it("requires at least one marker and rejects numbers absent from the run", () => {
+    const evidence = [citation, { ...citation, n: 5, citationId: "chunk-2" }];
 
-  it("accepts the bare evidence ID the UI also renders", () => {
-    expect(citationsMatchEvidence(`Grounded [${id}].`, evidence)).toBe(true);
-    expect(citationsMatchEvidence("No citation.", evidence)).toBe(false);
+    expect(citationsMatchEvidence("Grounded [5][1][5].", evidence)).toBe(true);
+    expect(citationsMatchEvidence("One unsupported number [1][2].", evidence)).toBe(false);
+    expect(citationsMatchEvidence("A [1](https://example.com) link.", evidence)).toBe(false);
   });
 });

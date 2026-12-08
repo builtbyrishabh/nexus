@@ -1,6 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
 import { handleChatStream } from "@mastra/ai-sdk";
-import { RequestContext } from "@mastra/core/request-context";
 import { TRPCError } from "@trpc/server";
 import { createUIMessageStreamResponse } from "ai";
 
@@ -8,8 +7,8 @@ import { parseChatRequest } from "~/app/api/chat/request";
 import { CHAT_QUOTA_ERROR } from "~/lib/chat-limits";
 import { assertThreadOwner } from "~/server/chat/threads";
 import {
+  createNexusRequestContext,
   loadSourceLibrary,
-  type NexusRequestContext,
 } from "~/server/domain/source-library";
 import { mastra, NEXUS_MAX_STEPS } from "~/server/mastra";
 import { consumeDailyQuota } from "~/server/usage-quota";
@@ -40,10 +39,7 @@ export async function POST(req: Request) {
   }
 
   const library = await loadSourceLibrary(userId);
-  const requestContext = new RequestContext<NexusRequestContext>();
-  requestContext.set("userId", userId);
-  requestContext.set("hasSources", library.hasSources);
-  requestContext.set("allowedCreators", library.allowedCreators);
+  const requestContext = createNexusRequestContext(userId, library);
 
   const stream = await handleChatStream({
     mastra,
