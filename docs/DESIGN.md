@@ -44,10 +44,10 @@ type CatalogEvidence = {
   n: number; // unique within one answer, from 1 to 999
   citationId: string;
   text: string; // model-ready context + source text
-  rawText?: string; // exact source text
+  rawText: string; // exact source text
   context?: string; // generated retrieval context
   title: string;
-  author?: string | null;
+  author: string | null;
   url: string;
   startSec?: number;
   timestamp?: string;

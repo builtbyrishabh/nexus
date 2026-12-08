@@ -1,7 +1,16 @@
 "use client";
 
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
-import { type ComponentProps, memo, useEffect, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { MessageResponse } from "~/components/ai-elements/message";
 import {
@@ -66,7 +75,7 @@ export function citedSources(
 export type CitedSourceGroup = {
   key: string;
   title: string;
-  author?: string | null;
+  author: string | null;
   citations: CatalogEvidence[];
 };
 
@@ -231,15 +240,9 @@ export function SourceDetail({
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             Transcript excerpt
           </h3>
-          {citation.rawText ? (
-            <blockquote className="border-l-2 border-primary pl-4 text-sm leading-relaxed text-foreground">
-              {citation.rawText}
-            </blockquote>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              Transcript excerpt unavailable for this older message.
-            </p>
-          )}
+          <blockquote className="border-l-2 border-primary pl-4 text-sm leading-relaxed text-foreground">
+            {citation.rawText}
+          </blockquote>
 
           {citation.context && (
             <>
@@ -305,6 +308,47 @@ export const CitedAnswer = memo(function CitedAnswer({
   );
 });
 
+const CitationContext = createContext<{
+  sources: CatalogEvidence[];
+  onCitationClick?: (citation: CatalogEvidence) => void;
+} | null>(null);
+const CITATION_PREFIX = "https://nexus.local/citation/";
+const partialCitationRemend = { links: false, images: false };
+
+function AnswerLink({
+  href,
+  children,
+  node: _node,
+  ...props
+}: ComponentProps<"a"> & { node?: unknown }) {
+  const context = useContext(CitationContext);
+  if (context && href?.startsWith(CITATION_PREFIX)) {
+    const citationNumber = Number(href.slice(CITATION_PREFIX.length));
+    const citation = context.sources[citationNumber - 1];
+    if (citation) {
+      return (
+        <button
+          type="button"
+          onClick={() => context.onCitationClick?.(citation)}
+          className="mx-0.5 inline-grid size-5 place-items-center rounded-md border-0 bg-primary/10 p-0 align-text-top text-xs font-semibold text-primary hover:bg-primary/15"
+          aria-label={`Open source ${citationNumber}`}
+          title={citation.title}
+        >
+          {children}
+        </button>
+      );
+    }
+  }
+
+  return (
+    <a href={href} target="_blank" rel="noreferrer" {...props}>
+      {children}
+    </a>
+  );
+}
+
+const answerComponents = { a: AnswerLink };
+
 /** Render citation chips in order of first mention within the answer. */
 export function AnswerText({
   text,
@@ -315,58 +359,34 @@ export function AnswerText({
   citations: ReadonlyMap<number, CatalogEvidence>;
   onCitationClick?: (citation: CatalogEvidence) => void;
 }) {
-  const sources = citedSources(text, citations);
-  const citationNumbers = new Map(
-    sources.map((citation, index) => [citation.citationId, index + 1]),
+  const context = useMemo(
+    () => ({ sources: citedSources(text, citations), onCitationClick }),
+    [text, citations, onCitationClick],
   );
-  const citationPrefix = "https://nexus.local/citation/";
-  // Keep Streamdown from completing a citation in progress as a Markdown link.
-  const hasPartialCitation = /\[[1-9]\d{0,2}$/.test(text);
-  const markdown = mapCitations(text, (n) => {
+  const citationNumbers = new Map(
+    context.sources.map((citation, index) => [citation.citationId, index + 1]),
+  );
+  let previousNumber: number | undefined;
+  const markdown = mapCitations(text, (n, precedingText) => {
+    if (precedingText) previousNumber = undefined;
     const citation = citations.get(n);
     const number = citation && citationNumbers.get(citation.citationId);
-    return number ? `[${number}](${citationPrefix}${number})` : "";
+    if (!number || number === previousNumber) return "";
+    previousNumber = number;
+    return `[${number}](${CITATION_PREFIX}${number})`;
   });
-
-  function AnswerLink({
-    href,
-    children,
-    node: _node,
-    ...props
-  }: ComponentProps<"a"> & { node?: unknown }) {
-    if (href?.startsWith(citationPrefix)) {
-      const citationNumber = Number(href.slice(citationPrefix.length));
-      const citation = sources[citationNumber - 1];
-      if (citation) {
-        return (
-          <button
-            type="button"
-            onClick={() => onCitationClick?.(citation)}
-            className="mx-0.5 inline-grid size-5 place-items-center rounded-md border-0 bg-primary/10 p-0 align-text-top text-xs font-semibold text-primary hover:bg-primary/15"
-            aria-label={`Open source ${citationNumber}`}
-            title={citation.title}
-          >
-            {children}
-          </button>
-        );
-      }
-    }
-
-    return (
-      <a href={href} target="_blank" rel="noreferrer" {...props}>
-        {children}
-      </a>
-    );
-  }
+  // Keep Streamdown from completing a citation in progress as a Markdown link.
+  const remend = /\[[1-9]\d{0,2}$/.test(text) ? partialCitationRemend : undefined;
 
   return (
-    <MessageResponse
-      key={sources.map(({ citationId }) => citationId).join(":")}
-      className="min-w-0 [overflow-wrap:anywhere] text-[0.975rem] leading-7 [&_[data-streamdown=table]]:max-w-full"
-      components={{ a: AnswerLink }}
-      remend={hasPartialCitation ? { links: false, images: false } : undefined}
-    >
-      {markdown}
-    </MessageResponse>
+    <CitationContext value={context}>
+      <MessageResponse
+        className="min-w-0 [overflow-wrap:anywhere] text-[0.975rem] leading-7 [&_[data-streamdown=table]]:max-w-full"
+        components={answerComponents}
+        remend={remend}
+      >
+        {markdown}
+      </MessageResponse>
+    </CitationContext>
   );
 }

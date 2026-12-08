@@ -4,7 +4,9 @@ const citation = {
   n: 1,
   citationId: "chunk-1",
   text: "Catalog evidence",
+  rawText: "Catalog evidence",
   title: "Example video",
+  author: null,
   url: "https://youtu.be/abc?t=15",
   startSec: 15,
   timestamp: "0:15",
@@ -25,8 +27,7 @@ vi.mock("~/server/evals/score", () => ({
   scoreAnswer: mocks.scoreAnswer,
   assessUnsupportedAnswer: mocks.assessUnsupportedAnswer,
 }));
-vi.mock("~/server/domain/source-library", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("~/server/domain/source-library")>()),
+vi.mock("~/server/domain/source-library", () => ({
   loadSourceLibrary: mocks.loadSourceLibrary,
 }));
 

@@ -27,11 +27,11 @@ export const catalogEvidenceSchema = z.object({
   /** Model-ready evidence with the retrieval context blurb. */
   text: z.string(),
   /** Exact source text for user-visible quoting. */
-  rawText: z.string().optional(),
+  rawText: z.string(),
   /** Generated retrieval context, displayed separately and never presented as a quote. */
   context: z.string().optional(),
   title: z.string(),
-  author: z.string().nullable().optional(),
+  author: z.string().nullable(),
   url: z.string().url(),
   startSec: z.number().nonnegative().optional(),
   timestamp: z.string().optional(),
@@ -55,12 +55,16 @@ export function parseCitations(text: string) {
   }));
 }
 
-/** Replace each marker and its preceding horizontal space without joining lines. */
-export function mapCitations(text: string, render: (n: number) => string): string {
+/** Replace markers, exposing the text between them with trailing horizontal space removed. */
+export function mapCitations(
+  text: string,
+  render: (n: number, precedingText: string) => string,
+): string {
   let result = "";
   let cursor = 0;
   for (const { n, start, end } of parseCitations(text)) {
-    result += text.slice(cursor, start).replace(/[ \t]+$/, "") + render(n);
+    const precedingText = text.slice(cursor, start).replace(/[ \t]+$/, "");
+    result += precedingText + render(n, precedingText);
     cursor = end;
   }
   return result + text.slice(cursor);

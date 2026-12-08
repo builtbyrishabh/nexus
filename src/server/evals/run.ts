@@ -6,6 +6,10 @@ import {
   parseCitations,
   type CatalogEvidence,
 } from "~/server/domain/citations";
+import {
+  loadSourceLibrary,
+  type SourceLibrary,
+} from "~/server/domain/source-library";
 import { GOLDEN_SET, validateGolden, type GoldenCase } from "~/server/evals/golden";
 import {
   assessUnsupportedAnswer,
@@ -17,10 +21,7 @@ import {
   type EvalSummary,
 } from "~/server/evals/summary";
 import { nexusAgent, NEXUS_MAX_STEPS } from "~/server/mastra";
-import {
-  createNexusRequestContext,
-  loadSourceLibrary,
-} from "~/server/domain/source-library";
+import { createNexusRequestContext } from "~/server/mastra/request-context";
 
 const CASE_CONCURRENCY = 3;
 
@@ -60,7 +61,7 @@ export function citationsMatchEvidence(
 async function runCase(
   testCase: GoldenCase,
   userId: string,
-  library: Awaited<ReturnType<typeof loadSourceLibrary>>,
+  library: SourceLibrary,
 ): Promise<CaseResult> {
   const messages: ModelMessage[] = [
     ...(testCase.history ?? []),

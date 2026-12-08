@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RequestContext } from "@mastra/core/request-context";
 
-import { createNexusRequestContext } from "~/server/domain/source-library";
+import { createNexusRequestContext } from "~/server/mastra/request-context";
 
 vi.mock("~/env", () => ({
   env: {

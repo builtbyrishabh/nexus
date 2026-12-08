@@ -7,7 +7,6 @@ const mocks = vi.hoisted(() => ({
   assertThreadOwner: vi.fn(),
   loadSourceLibrary: vi.fn(),
   handleChatStream: vi.fn(),
-  createUIMessageStream: vi.fn(() => ({ legacy: true })),
   createUIMessageStreamResponse: vi.fn(() => new Response("stream")),
   stream: new ReadableStream(),
   mastra: { id: "mastra" },
@@ -20,7 +19,6 @@ vi.mock("ai", async (importOriginal) => {
   const actual = await importOriginal<typeof import("ai")>();
   return {
     ...actual,
-    createUIMessageStream: mocks.createUIMessageStream,
     createUIMessageStreamResponse: mocks.createUIMessageStreamResponse,
   };
 });
@@ -31,8 +29,7 @@ vi.mock("~/server/mastra", () => ({
 vi.mock("~/server/chat/threads", () => ({
   assertThreadOwner: mocks.assertThreadOwner,
 }));
-vi.mock("~/server/domain/source-library", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("~/server/domain/source-library")>()),
+vi.mock("~/server/domain/source-library", () => ({
   loadSourceLibrary: mocks.loadSourceLibrary,
 }));
 vi.mock("~/server/usage-quota", () => ({

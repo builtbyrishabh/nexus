@@ -6,11 +6,9 @@ import { createUIMessageStreamResponse } from "ai";
 import { parseChatRequest } from "~/app/api/chat/request";
 import { CHAT_QUOTA_ERROR } from "~/lib/chat-limits";
 import { assertThreadOwner } from "~/server/chat/threads";
-import {
-  createNexusRequestContext,
-  loadSourceLibrary,
-} from "~/server/domain/source-library";
+import { loadSourceLibrary } from "~/server/domain/source-library";
 import { mastra, NEXUS_MAX_STEPS } from "~/server/mastra";
+import { createNexusRequestContext } from "~/server/mastra/request-context";
 import { consumeDailyQuota } from "~/server/usage-quota";
 
 export const runtime = "nodejs";

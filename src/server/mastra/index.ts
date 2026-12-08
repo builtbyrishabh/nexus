@@ -4,12 +4,12 @@ import { Memory } from "@mastra/memory";
 import { PostgresStore } from "@mastra/pg";
 
 import { env } from "~/env";
+import { gatewayModel } from "~/server/gateway-model";
+import { catalogInputProcessors } from "~/server/mastra/citation-processors";
 import {
   nexusRequestContextSchema,
   type NexusRequestContext,
-} from "~/server/domain/source-library";
-import { gatewayModel } from "~/server/gateway-model";
-import { catalogInputProcessors } from "~/server/mastra/citation-processors";
+} from "~/server/mastra/request-context";
 import { searchCreatorCatalog } from "~/server/mastra/search-tool";
 
 const NEXUS_INSTRUCTIONS = `You are Nexus. You answer questions about creators' YouTube catalogs, grounded strictly in what they actually said on video.
@@ -33,7 +33,7 @@ Answering style:
 Prefer the creator's own framing and answer in the same language as the user. Default to English.`;
 
 function creatorInstructions(
-  allowedCreators: { handle: string; displayName: string }[],
+  allowedCreators: NexusRequestContext["allowedCreators"],
   hasSources: boolean,
 ): string {
   if (!hasSources) {

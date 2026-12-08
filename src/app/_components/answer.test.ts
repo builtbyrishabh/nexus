@@ -1,7 +1,10 @@
-import { createElement } from "react";
+// @vitest-environment happy-dom
+
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { UIMessage } from "ai";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   AnswerText,
@@ -129,6 +132,59 @@ describe("AnswerText", () => {
     expect(
       Array.from(html.matchAll(/aria-label="Open source (\d)"/g), (match) => match[1]),
     ).toEqual(["1", "2", "1"]);
+  });
+
+  it("collapses consecutive markers for the same chunk", () => {
+    const html = renderToStaticMarkup(
+      createElement(AnswerText, {
+        text: "First [1][1], second [1] [1], third [1][2]. Again [2].",
+        citations: new Map([[1, citation], [2, { ...citation, n: 2 }]]),
+      }),
+    );
+
+    expect(html.match(/aria-label="Open source 1"/g)).toHaveLength(4);
+  });
+
+  it("adds citation chips mid-stream while preserving focus on the first chip", async () => {
+    const second = { ...citation, n: 2, citationId: "chunk-2", title: "Second video" };
+    const onCitationClick = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
+    try {
+      await act(() => {
+        root.render(createElement(AnswerText, {
+          text: "First claim [1].\n\nSecond claim [2",
+          citations: new Map([[1, citation]]),
+          onCitationClick,
+        }));
+      });
+      const firstChip = container.querySelector<HTMLButtonElement>('[aria-label="Open source 1"]');
+      if (!firstChip) throw new Error("Expected the first citation chip");
+      firstChip.focus();
+      expect(document.activeElement).toBe(firstChip);
+      expect(container.querySelectorAll("button")).toHaveLength(1);
+
+      await act(() => {
+        root.render(createElement(AnswerText, {
+          text: "First claim [1].\n\nSecond claim [2].",
+          citations: new Map([[1, citation], [2, second]]),
+          onCitationClick,
+        }));
+      });
+
+      expect(document.activeElement).toBe(firstChip);
+      const secondChip = container.querySelector<HTMLButtonElement>('[aria-label="Open source 2"]');
+      if (!secondChip) throw new Error("Expected the streamed citation chip");
+      secondChip.click();
+      expect(onCitationClick).toHaveBeenCalledWith(second);
+    } finally {
+      await act(() => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("hides an unresolved marker and leaves a partial marker visible", () => {

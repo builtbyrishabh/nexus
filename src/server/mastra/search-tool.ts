@@ -5,7 +5,7 @@ import {
   catalogSearchResultSchema,
   toCatalogEvidence,
 } from "~/server/domain/citations";
-import { nexusRequestContextSchema } from "~/server/domain/source-library";
+import { nexusRequestContextSchema } from "~/server/mastra/request-context";
 import { retrieve } from "~/server/retrieval/retrieve";
 
 /** How much evidence one answer reads. The one retrieval knob, shared across every caller. */
