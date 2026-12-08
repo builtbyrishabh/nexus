@@ -23,7 +23,7 @@ if (env.NEXT_PUBLIC_POSTHOG_KEY) {
     // Nexus uses no feature flags. The flags request carries person properties (initial URL and
     // referrer) that `before_send` never sees.
     advanced_disable_flags: true,
-    // A first line for prompts in URLs; `before_send` then cuts every app URL's query.
+    // A first line for user text in URLs; `before_send` then cuts every app URL's query.
     mask_personal_data_properties: true,
     custom_personal_data_properties: ["q", "redirect_url"],
     // Lets the server attach request errors to this browser's person and session.

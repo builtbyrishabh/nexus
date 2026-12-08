@@ -22,10 +22,10 @@ export function captureClientException(error: unknown): void {
 }
 
 /**
- * Our URLs carry prompts: `/chats?q=…`, and Clerk's `/sign-in?redirect_url=…` that wraps it. Cut
- * the query and hash from every app URL an event holds, at any depth (`$current_url`, `$referrer`,
- * their `$initial_*` and `$session_entry_*` forms, and the page URL inside each Web Vitals metric),
- * keeping origin and path. Events carry thread and turn IDs, so nothing an analysis needs is lost.
+ * Defense in depth: app URLs hold only opaque IDs today (`?id=`; #68 removed the `?q=` prompt), but
+ * a query is where user text would land. Cut the query and hash from every app URL an event holds,
+ * at any depth (`$current_url`, `$referrer`, their `$initial_*` and `$session_entry_*` forms, and
+ * the page URL inside each Web Vitals metric), keeping origin and path. Events carry thread and turn IDs, so nothing an analysis needs is lost.
  */
 export function withoutAppUrlQueries(
   event: CaptureResult,
