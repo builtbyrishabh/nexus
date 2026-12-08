@@ -1,6 +1,5 @@
 import postgres from "postgres";
 import { expect, it, vi } from "vitest";
-import { z } from "zod";
 
 const { connectionString, schemaName } = vi.hoisted(() => ({
   connectionString: process.env.CHAT_TEST_DATABASE_URL,
@@ -16,7 +15,7 @@ vi.mock("~/server/mastra", async () => {
   return { storage, nexusMemory: new Memory({ storage }) };
 });
 
-it.skipIf(!connectionString)("persists isolated chats with UUIDs readable by the previous release", async () => {
+it.skipIf(!connectionString)("isolates two users' messages that share a client ID", async () => {
   if (!connectionString) throw new Error("CHAT_TEST_DATABASE_URL is required");
   const database = new URL(connectionString);
   if (!["localhost", "127.0.0.1", "[::1]"].includes(database.hostname)) {
@@ -25,15 +24,14 @@ it.skipIf(!connectionString)("persists isolated chats with UUIDs readable by the
   const sql = postgres(connectionString);
   const { storage, nexusMemory } = await import("~/server/mastra");
   const threads = await import("~/server/chat/threads");
-  const draftId = crypto.randomUUID();
-  const legacyId = crypto.randomUUID();
   const owners = ["user-a", "user-b"];
+  const threadIds = new Map(owners.map((owner) => [owner, crypto.randomUUID()]));
 
-  async function persist(threadId: string, owner: string, messageId: string, text: string) {
-    await nexusMemory.createThread({ threadId, resourceId: owner, title: text });
+  async function persist(threadId: string, owner: string, text: string) {
+    await nexusMemory.createThread({ threadId, resourceId: owner, title: owner });
     await nexusMemory.saveMessages({
       messages: [{
-        id: messageId,
+        id: threads.messageStorageId(owner, threadId, "message-1"),
         threadId,
         resourceId: owner,
         role: "user",
@@ -46,31 +44,23 @@ it.skipIf(!connectionString)("persists isolated chats with UUIDs readable by the
 
   try {
     await sql`create schema ${sql(schemaName)}`;
-    await Promise.all(owners.map(async (owner) => {
-      const threadId = await threads.resolveChatThreadId(draftId, owner);
-      await persist(threadId, owner, threads.messageStorageId(owner, threadId, "message-1"), owner);
-    }));
-    await persist(legacyId, "user-a", "legacy-message", "Legacy chat");
+    // Both users send the same client message ID; Mastra upserts by message ID alone.
+    for (const owner of owners) await persist(threadIds.get(owner)!, owner, owner);
+    // A retry resends the same client ID and replaces its own copy instead of duplicating it.
+    await persist(threadIds.get("user-a")!, "user-a", "user-a retried");
 
+    const expected = {
+      "user-a": [{ id: "message-1", parts: [{ type: "text", text: "user-a retried" }] }],
+      "user-b": [{ id: "message-1", parts: [{ type: "text", text: "user-b" }] }],
+    };
     for (const owner of owners) {
-      const listed = await threads.listUserThreads(owner);
-      const id = z.string().uuid().parse(listed.find((thread) => thread.title === owner)?.id);
-      expect(id).not.toBe(draftId);
-      expect(await nexusMemory.getThreadById({ threadId: id })).toMatchObject({ resourceId: owner });
-      const { messages } = await nexusMemory.recall({ threadId: id, resourceId: owner });
-      expect(messages).toHaveLength(1);
-      const expected = [{ id: "message-1", parts: [{ type: "text", text: owner }] }];
-      await expect(threads.loadThreadMessages(id, owner)).resolves.toMatchObject(expected);
-      await expect(threads.loadThreadMessages(draftId, owner)).resolves.toMatchObject(expected);
+      const threadId = threadIds.get(owner)!;
+      const loaded = await threads.loadThreadMessages(threadId, owner);
+      expect(loaded).toHaveLength(1);
+      expect(loaded).toMatchObject(expected[owner as keyof typeof expected]);
       const other = owner === "user-a" ? "user-b" : "user-a";
-      await expect(threads.loadThreadMessages(id, other)).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(threads.loadThreadMessages(threadId, other)).rejects.toMatchObject({ code: "NOT_FOUND" });
     }
-
-    await expect(threads.resolveChatThreadId(legacyId, "user-a")).resolves.toBe(legacyId);
-    await expect(threads.loadThreadMessages(legacyId, "user-a")).resolves.toMatchObject([
-      { id: "legacy-message", parts: [{ type: "text", text: "Legacy chat" }] },
-    ]);
-    await expect(threads.loadThreadMessages(legacyId, "user-b")).rejects.toMatchObject({ code: "NOT_FOUND" });
   } finally {
     await storage.close();
     await sql`drop schema if exists ${sql(schemaName)} cascade`;

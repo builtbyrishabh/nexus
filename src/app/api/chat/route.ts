@@ -5,8 +5,8 @@ import { TRPCError } from "@trpc/server";
 import { createUIMessageStreamResponse } from "ai";
 
 import { parseChatRequest } from "~/app/api/chat/request";
-import { CHAT_QUOTA_ERROR, CHAT_THREAD_ID_HEADER } from "~/lib/chat-limits";
-import { messageStorageId, resolveChatThreadId } from "~/server/chat/threads";
+import { CHAT_QUOTA_ERROR } from "~/lib/chat-limits";
+import { assertThreadOwner, messageStorageId } from "~/server/chat/threads";
 import {
   loadSourceLibrary,
   type NexusRequestContext,
@@ -26,9 +26,8 @@ export async function POST(req: Request) {
   if (!parsed.ok) return new Response(parsed.error, { status: 400 });
 
   const { message, threadId } = parsed.request;
-  let storageThreadId: string;
   try {
-    storageThreadId = await resolveChatThreadId(threadId, userId);
+    await assertThreadOwner(threadId, userId);
   } catch (error) {
     if (error instanceof TRPCError && error.code === "NOT_FOUND") {
       return new Response("Not found", { status: 404 });
@@ -51,16 +50,13 @@ export async function POST(req: Request) {
     agentId: "nexus",
     version: "v7",
     params: {
-      messages: [{ ...message, id: messageStorageId(userId, storageThreadId, message.id) }],
-      memory: { thread: storageThreadId, resource: userId },
+      messages: [{ ...message, id: messageStorageId(userId, threadId, message.id) }],
+      memory: { thread: threadId, resource: userId },
       requestContext,
       maxSteps: NEXUS_MAX_STEPS,
       abortSignal: req.signal,
     },
   });
 
-  return createUIMessageStreamResponse({
-    stream,
-    headers: { [CHAT_THREAD_ID_HEADER]: storageThreadId },
-  });
+  return createUIMessageStreamResponse({ stream });
 }

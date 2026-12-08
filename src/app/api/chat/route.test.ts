@@ -4,7 +4,7 @@ import { TRPCError } from "@trpc/server";
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
-  resolveChatThreadId: vi.fn(),
+  assertThreadOwner: vi.fn(),
   loadSourceLibrary: vi.fn(),
   handleChatStream: vi.fn(),
   createUIMessageStream: vi.fn(() => ({ legacy: true })),
@@ -30,7 +30,7 @@ vi.mock("~/server/mastra", () => ({
 }));
 vi.mock("~/server/chat/threads", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/server/chat/threads")>()),
-  resolveChatThreadId: mocks.resolveChatThreadId,
+  assertThreadOwner: mocks.assertThreadOwner,
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("~/server/domain/source-library", () => ({
@@ -43,7 +43,6 @@ vi.mock("~/server/usage-quota", () => ({
 const { POST } = await import("~/app/api/chat/route");
 
 const threadId = "550e8400-e29b-41d4-a716-446655440000";
-const storageThreadId = "c778735c-09fa-8ead-a2c1-4643fa058bc0";
 const message = {
   id: "message-1",
   role: "user",
@@ -62,7 +61,7 @@ describe("POST /api/chat", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth.mockResolvedValue({ userId: "user-1" });
-    mocks.resolveChatThreadId.mockResolvedValue(storageThreadId);
+    mocks.assertThreadOwner.mockResolvedValue(null);
     mocks.loadSourceLibrary.mockResolvedValue({
       hasSources: true,
       allowedCreators: [
@@ -78,15 +77,15 @@ describe("POST /api/chat", () => {
     const response = await POST(req);
 
     expect(response.status).toBe(200);
-    expect(mocks.resolveChatThreadId).toHaveBeenCalledWith(threadId, "user-1");
+    expect(mocks.assertThreadOwner).toHaveBeenCalledWith(threadId, "user-1");
     expect(mocks.loadSourceLibrary).toHaveBeenCalledWith("user-1");
     expect(mocks.handleChatStream).toHaveBeenCalledWith({
       mastra: mocks.mastra,
       agentId: "nexus",
       version: "v7",
       params: {
-        messages: [{ ...message, id: `nexus:user-1:${storageThreadId}:${message.id}` }],
-        memory: { thread: storageThreadId, resource: "user-1" },
+        messages: [{ ...message, id: `nexus:user-1:${threadId}:${message.id}` }],
+        memory: { thread: threadId, resource: "user-1" },
         requestContext: expect.any(RequestContext),
         maxSteps: 30,
         abortSignal: req.signal,
@@ -101,7 +100,6 @@ describe("POST /api/chat", () => {
     ]);
     expect(mocks.createUIMessageStreamResponse).toHaveBeenCalledWith({
       stream: mocks.stream,
-      headers: { "X-Thread-Id": storageThreadId },
     });
   });
 
@@ -111,13 +109,13 @@ describe("POST /api/chat", () => {
     const response = await POST(request());
 
     expect(response.status).toBe(401);
-    expect(mocks.resolveChatThreadId).not.toHaveBeenCalled();
+    expect(mocks.assertThreadOwner).not.toHaveBeenCalled();
     expect(mocks.loadSourceLibrary).not.toHaveBeenCalled();
     expect(mocks.handleChatStream).not.toHaveBeenCalled();
   });
 
   it("returns not found for a thread owned by another user", async () => {
-    mocks.resolveChatThreadId.mockRejectedValue(
+    mocks.assertThreadOwner.mockRejectedValue(
       new TRPCError({ code: "NOT_FOUND" }),
     );
 
