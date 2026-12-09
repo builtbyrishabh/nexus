@@ -54,7 +54,9 @@ ${input.answer}`,
  * the model actually read. Scorers are constructed per call because their context is per-query;
  * construction is config-only (no I/O), so this is cheap.
  *
- * - Faithfulness: are the answer's claims supported by the context? (hallucination guard)
+ * - Faithfulness: are the answer's claims supported by the context? (hallucination guard) Mastra
+ *   extracts and grades claims from the answer alone; the question and history reach only its
+ *   explanation. A follow-up answer that leans on a pronoun is graded without its referent.
  * - Answer Relevancy: does the answer actually address the question?
  * - Context Precision: are the retrieved contexts relevant, and ranked relevant-first? (retrieval)
  */

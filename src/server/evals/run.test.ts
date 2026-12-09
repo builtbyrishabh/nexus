@@ -10,11 +10,11 @@ const citation = {
   rawText: "Catalog evidence",
   title: "Example video",
   author: null,
-  url: "https://www.youtube.com/watch?v=abc&t=15",
+  url: "https://www.youtube.com/watch?v=abcdefghijk&t=15",
   startSec: 15,
   timestamp: "0:15",
 };
-const expectedEvidence = [{ videoId: "abc", startSec: 15 }];
+const expectedEvidence = [{ videoId: "abcdefghijk", startSec: 15 }];
 
 const mocks = vi.hoisted(() => ({
   generate: vi.fn(),
@@ -289,7 +289,7 @@ describe("runRetrievalSuite", () => {
         text: "Catalog evidence",
         score: 0.9,
         locator: { startSec: 20, endSec: 60 },
-        source: { title: "Example video", url: "https://www.youtube.com/watch?v=abc" },
+        source: { title: "Example video", url: "https://www.youtube.com/watch?v=abcdefghijk" },
       },
     ]);
 

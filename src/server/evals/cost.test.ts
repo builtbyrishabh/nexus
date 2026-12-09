@@ -1,13 +1,21 @@
-import { embed } from "ai";
+import { APICallError, embed } from "ai";
 import { MockEmbeddingModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
 
 import { withRetrievalSpend } from "~/server/evals/cost";
 
-function embeddingModel(cost?: string) {
+/** An embedding model whose first `failures` attempts fail with a retryable error. */
+function embeddingModel(failures: number, cost = "0.25") {
   return new MockEmbeddingModelV4({
     doEmbed: async () => {
-      if (cost === undefined) throw new Error("provider unavailable");
+      if (failures-- > 0) {
+        throw new APICallError({
+          message: "provider unavailable",
+          url: "https://gateway.test",
+          requestBodyValues: {},
+          isRetryable: true,
+        });
+      }
       return {
         embeddings: [[1]],
         providerMetadata: { gateway: { cost } },
@@ -18,12 +26,13 @@ function embeddingModel(cost?: string) {
 }
 
 describe("withRetrievalSpend", () => {
-  it("bills reported costs and counts a failed call as unknown", async () => {
+  it("bills reported costs and counts failed attempts as unknown, including retries", async () => {
     const { spend } = await withRetrievalSpend(async () => {
-      await embed({ model: embeddingModel(), value: "q", maxRetries: 0 }).catch(() => undefined);
-      await embed({ model: embeddingModel("0.25"), value: "q" });
+      await embed({ model: embeddingModel(1), value: "q", maxRetries: 0 }).catch(() => undefined);
+      await embed({ model: embeddingModel(1), value: "q", maxRetries: 1 });
+      await embed({ model: embeddingModel(0), value: "q" });
     });
 
-    expect(spend).toEqual({ costUsd: 0.25, missingCostCalls: 1 });
+    expect(spend).toEqual({ costUsd: 0.5, missingCostCalls: 2 });
   });
 });

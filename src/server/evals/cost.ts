@@ -19,29 +19,27 @@ export function recordGatewayCost(spend: Spend, metadata: ProviderMetadata | und
 
 const retrievalSpend = new AsyncLocalStorage<Spend>();
 
-/** The spend of the case running this retrieval call, if the call is one we bill to it. */
-function retrievalSpendFor(event: object): Spend | undefined {
+/** Count one provider attempt; retries each start their own. */
+function countAttempt() {
   const spend = retrievalSpend.getStore();
-  return spend &&
-    "operationId" in event &&
-    (event.operationId === "ai.rerank" || event.operationId === "ai.embed")
-    ? spend
-    : undefined;
+  if (spend) spend.missingCostCalls++;
 }
 
 // Retrieval calls `rerank` and `embed` deep inside the agent's tool. The AI SDK's telemetry hook
 // reports their billed cost, and AsyncLocalStorage credits it to the case that started the call,
-// even while cases run in parallel. Each call counts as unknown from its start until its cost
-// arrives, so a call that fails and never reports a cost still marks the total partial.
-// Registered once, when the eval loads this module.
+// even while cases run in parallel. Every provider attempt counts as unknown until the operation
+// succeeds with a cost, which settles one attempt, so failed attempts and retries keep the total
+// partial. Registered once, when the eval loads this module.
 registerTelemetry({
-  onStart(event) {
-    const spend = retrievalSpendFor(event);
-    if (spend) spend.missingCostCalls++;
-  },
+  onEmbedStart: countAttempt,
+  onRerankStart: countAttempt,
   onEnd(event) {
-    const spend = retrievalSpendFor(event);
-    if (spend && "providerMetadata" in event) {
+    const spend = retrievalSpend.getStore();
+    if (
+      spend &&
+      "operationId" in event &&
+      (event.operationId === "ai.rerank" || event.operationId === "ai.embed")
+    ) {
       spend.missingCostCalls--;
       recordGatewayCost(spend, event.providerMetadata);
     }

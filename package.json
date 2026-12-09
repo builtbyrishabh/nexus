@@ -65,6 +65,7 @@
   "devDependencies": {
     "@mastra/evals": "^1.10.0",
     "@tailwindcss/postcss": "^4.0.15",
+    "@types/mdast": "^4.0.4",
     "@types/node": "^20.14.10",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

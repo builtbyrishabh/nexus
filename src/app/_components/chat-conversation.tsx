@@ -174,7 +174,7 @@ export function ChatConversation({
                     <Suspense fallback={<PlainAnswer message={message} />}>
                       <CitedAnswer
                         message={message}
-                        showSources={status !== "streaming" || !isCurrentAssistant}
+                        streaming={status === "streaming" && isCurrentAssistant}
                       />
                     </Suspense>
                   ) : (

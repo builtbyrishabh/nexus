@@ -16,6 +16,7 @@
  */
 import type { ModelMessage } from "ai";
 
+import { youtubeVideoId } from "~/lib/youtube-url";
 import type { ExpectedEvidence } from "~/server/evals/retrieval";
 
 export type GoldenCase = {
@@ -377,8 +378,8 @@ export function validateGolden(cases: GoldenCase[]): void {
     }
     const moments = new Set<string>();
     for (const { videoId, startSec } of c.expectedEvidence ?? []) {
-      // Retrieval matches ids exactly, so padding would silently miss every hit.
-      if (!videoId || videoId !== videoId.trim() || !Number.isFinite(startSec) || startSec < 0) {
+      // Retrieval matches ids exactly, so a padded id or a URL would silently miss every hit.
+      if (!youtubeVideoId.test(videoId) || !Number.isFinite(startSec) || startSec < 0) {
         throw new Error(`golden case "${c.id}" has invalid expected evidence`);
       }
       const key = JSON.stringify([videoId, startSec]);

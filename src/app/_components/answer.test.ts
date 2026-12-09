@@ -225,6 +225,32 @@ describe("AnswerText", () => {
     expect(html).not.toContain("<button");
   });
 
+  it("keeps Markdown structure around chips and skips markers inside autolinks", () => {
+    const second = { ...citation, n: 2, citationId: "chunk-2" };
+    const html = renderToStaticMarkup(
+      createElement(AnswerText, {
+        text: "# Pricing [1]\n\n- [ ] Raise it [2]\n\nClaim [1] —www.example.org/a[9]/b and [2].",
+        citations: new Map([[1, citation], [2, second], [9, { ...citation, n: 9 }]]),
+      }),
+    );
+
+    expect(html).toMatch(/<h1[^>]*>Pricing<button/);
+    expect(html).toContain('type="checkbox"');
+    expect(html.match(/aria-label="Open source \d"/g)).toHaveLength(4);
+    expect(html).toContain("a[9]/b");
+  });
+
+  it("renders a finished answer's unclosed backtick literally instead of repairing it", () => {
+    const html = renderToStaticMarkup(
+      createElement(CitedAnswer, {
+        message: assistantMessage("done", { evidence: [citation] }, "Example `[1]"),
+      }),
+    );
+
+    expect(html).toContain("Example `");
+    expect(html).toContain('aria-label="Open source 1"');
+  });
+
   it("renders model-supplied link labels as ordinary text", () => {
     const html = renderToStaticMarkup(
       createElement(AnswerText, {
@@ -257,7 +283,7 @@ describe("citedSources", () => {
 
     expect(
       citedSources(
-        parseCitations("First [2], repeated chunk [3], missing [8], then [1].").markers,
+        parseCitations("First [2], repeated chunk [3], missing [8], then [1].").numbers,
         citations,
       ).map((source) => source.citationId),
     ).toEqual(["chunk-2", "chunk-1"]);
@@ -396,7 +422,7 @@ describe("CitedAnswer", () => {
           { evidence: [citation] },
           "Streaming answer [1]",
         ),
-        showSources: false,
+        streaming: true,
       }),
     );
 

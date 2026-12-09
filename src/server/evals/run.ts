@@ -74,14 +74,14 @@ async function runCase(
   const searches = catalogSearches(output);
   const evidence = searches.flat();
   const answer = output.text;
-  const { markers, malformed } = parseCitations(answer);
-  const cited = markers.length > 0;
+  const { numbers, malformed } = parseCitations(answer);
+  const cited = numbers.length > 0;
   const expectRefusal = !!testCase.expectRefusal;
   const evidenceNumbers = new Set(evidence.map(({ n }) => n));
   const citationsValid =
     !malformed &&
     (cited || expectRefusal) &&
-    markers.every(({ n }) => evidenceNumbers.has(n));
+    numbers.every((n) => evidenceNumbers.has(n));
   const judgeInput = {
     query: testCase.query,
     history: testCase.history,

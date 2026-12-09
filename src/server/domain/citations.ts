@@ -1,3 +1,4 @@
+import type { Nodes, Parent, PhrasingContent, Root, Text } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
@@ -47,104 +48,142 @@ export const catalogSearchResultSchema = z.object({
 
 export type CatalogEvidence = z.infer<typeof catalogEvidenceSchema>;
 
-export type CitationMarker = { n: number; start: number; end: number };
-
-type MarkdownRoot = ReturnType<typeof fromMarkdown>;
-type MarkdownNode = MarkdownRoot | MarkdownRoot["children"][number];
-
-// Streamdown renders answers with remark-gfm, so parse the same dialect: a bare URL is a link.
+// Streamdown renders answers with remark-gfm, so parse the same tree: a bare URL is a link.
 const markdownOptions = {
   extensions: [gfm()],
   mdastExtensions: [gfmFromMarkdown()],
 };
 
-// A valid marker in the source. Escaped brackets and backslashes are consumed first.
-const sourceMarker = /\\[\\[]|\[([1-9]\d{0,2})\]/g;
-// Anything shaped like a citation in the rendered prose: bracketed integers or integer lists.
+/** Parse an answer into the Markdown tree Streamdown renders. */
+const parseAnswer = (text: string) => fromMarkdown(text, markdownOptions);
+
+const marker = /\[([1-9]\d{0,2})\]/g;
+// Anything shaped like a citation in rendered prose: bracketed integers or integer lists.
 const citationShaped = /\[\s*[+-]?\d+(?:\s*,\s*[+-]?\d+)*\s*,?\s*\]/g;
 const validMarker = /^\[[1-9]\d{0,2}\]$/;
 // A lone number of four or more digits reads as prose, such as a year.
 const proseNumber = /^\[[1-9]\d{3,}\]$/;
 
+// Rendered without prose of their own, so markers inside them are not citations.
+const notProse = new Set<Nodes["type"]>([
+  "code",
+  "definition",
+  "footnoteDefinition",
+  "html",
+  "inlineCode",
+  "link",
+  "linkReference",
+]);
+const inlineFormatting = new Set<Nodes["type"]>(["delete", "emphasis", "strong"]);
+
+/** A block's phrasing as the reader sees it; code, links and other inline nodes break it. */
+function proseOf(node: Nodes): string {
+  if (node.type === "text") return node.value;
+  if (node.type === "break") return "\n";
+  if (inlineFormatting.has(node.type) && "children" in node) {
+    return node.children.map(proseOf).join("");
+  }
+  return "\0";
+}
+
 /**
- * Find citation markers where Markdown renders prose, skipping code, HTML, links and footnotes.
- * Markers are `[1]` through `[999]`, one number per bracket. Any other bracketed integer or
- * integer list, such as `[0]`, `[01]`, `[ 1 ]` or `[1, 2]`, makes the answer `malformed`.
+ * Walk the prose Streamdown renders, skipping code, HTML, links and footnotes. `onText` gets each
+ * text node with its parent in reading order; `onProse` gets each block's flattened prose.
+ */
+function visitProse(
+  tree: Root,
+  onText: (node: Text, parent: Parent) => void,
+  onProse: (prose: string) => void = () => undefined,
+) {
+  function visit(node: Nodes) {
+    if (notProse.has(node.type) || !("children" in node)) return;
+    if (!inlineFormatting.has(node.type)) onProse(node.children.map(proseOf).join(""));
+    for (const child of node.children) {
+      if (child.type === "text") onText(child, node);
+      else visit(child);
+    }
+  }
+  visit(tree);
+}
+
+/**
+ * Read an answer's citations the way Streamdown renders it. Markers are `[1]` through `[999]`,
+ * one number per bracket. Any other bracketed integer or integer list in prose, such as `[0]`,
+ * `[01]`, `[ 1 ]` or `[1, 2]`, makes the answer `malformed`; a lone year like `[2023]` is prose.
  */
 export function parseCitations(text: string) {
-  const markers: CitationMarker[] = [];
+  const numbers: number[] = [];
   let malformed = false;
-  // micromark drops a leading byte order mark from its offsets.
-  const shift = text.startsWith("\uFEFF") ? 1 : 0;
-
-  function scanProse(nodes: readonly MarkdownNode[]) {
-    // Check the text as rendered, so a quote's `> ` prefixes cannot split a malformed group.
-    const prose = nodes.map((node) => (node.type === "text" ? node.value : "\n")).join("");
-    for (const [shaped] of prose.matchAll(citationShaped)) {
-      if (!validMarker.test(shaped) && !proseNumber.test(shaped)) malformed = true;
-    }
-    // Take valid markers from the source, whose offsets the renderer and copy button replace.
-    for (const node of nodes) {
-      const { start, end } = node.position ?? {};
-      if (node.type !== "text" || start?.offset === undefined || end?.offset === undefined) {
-        continue;
+  visitProse(
+    parseAnswer(text),
+    ({ value }) => {
+      for (const [, n] of value.matchAll(marker)) numbers.push(Number(n));
+    },
+    (prose) => {
+      for (const [shaped] of prose.matchAll(citationShaped)) {
+        if (!validMarker.test(shaped) && !proseNumber.test(shaped)) malformed = true;
       }
-      const from = start.offset + shift;
-      for (const match of text.slice(from, end.offset + shift).matchAll(sourceMarker)) {
-        if (match[1] === undefined) continue;
-        const offset = from + match.index;
-        markers.push({ n: Number(match[1]), start: offset, end: offset + match[0].length });
-      }
-    }
-  }
-
-  function scan(node: MarkdownNode): void {
-    if (
-      node.type === "link" ||
-      node.type === "linkReference" ||
-      node.type === "footnoteDefinition" ||
-      !("children" in node)
-    ) {
-      return;
-    }
-
-    let prose: MarkdownNode[] = [];
-    for (const child of node.children) {
-      // Hard breaks split neighboring prose into separate text nodes.
-      if (child.type === "text" || child.type === "break") {
-        prose.push(child);
-      } else {
-        scanProse(prose);
-        prose = [];
-        scan(child);
-      }
-    }
-    scanProse(prose);
-  }
-
-  scan(fromMarkdown(text, markdownOptions));
-  return { markers, malformed };
+    },
+  );
+  return { numbers, malformed };
 }
 
-/** Replace markers, exposing the text between them with trailing horizontal space removed. */
-export function mapCitations(
-  text: string,
-  markers: readonly CitationMarker[],
-  render: (n: number, precedingText: string) => string,
-): string {
+/**
+ * Remark transform that swaps each citation marker for `render(n)`, or drops it when that returns
+ * null. Space before a marker is trimmed. `render` sees markers in reading order and learns
+ * whether each one directly follows another marker.
+ */
+export function remarkCitations(
+  render: (n: number, followsMarker: boolean) => PhrasingContent | null,
+) {
+  return (tree: Root) => {
+    const texts: [Text, Parent][] = [];
+    visitProse(tree, (node, parent) => texts.push([node, parent]));
+    for (const [node, parent] of texts) {
+      const parts: PhrasingContent[] = [];
+      let cursor = 0;
+      for (const match of node.value.matchAll(marker)) {
+        const prose = node.value.slice(cursor, match.index).replace(/[ \t]+$/, "");
+        if (prose) parts.push({ type: "text", value: prose });
+        const rendered = render(Number(match[1]), cursor > 0 && prose === "");
+        if (rendered) parts.push(rendered);
+        cursor = match.index + match[0].length;
+      }
+      if (cursor === 0) continue;
+      const rest = node.value.slice(cursor);
+      if (rest) parts.push({ type: "text", value: rest });
+      (parent.children as PhrasingContent[]).splice(parent.children.indexOf(node), 1, ...parts);
+    }
+  };
+}
+
+/**
+ * Remove citation markers from answer Markdown when copying it or recalling it as model context.
+ * Markers inside text GFM synthesizes without source positions, such as around an email
+ * autolink, are left in place.
+ */
+export function stripCitations(text: string): string {
+  // micromark drops a leading byte order mark from its offsets.
+  const shift = text.startsWith("﻿") ? 1 : 0;
+  const ranges: [number, number][] = [];
+  visitProse(parseAnswer(text), ({ position }) => {
+    const start = position?.start.offset;
+    const end = position?.end.offset;
+    if (start === undefined || end === undefined) return;
+    // An escaped bracket renders the same marker, so remove the backslash with it.
+    for (const match of text.slice(start + shift, end + shift).matchAll(/\\?\[[1-9]\d{0,2}\]/g)) {
+      const from = start + shift + match.index;
+      ranges.push([from, from + match[0].length]);
+    }
+  });
+
   let result = "";
   let cursor = 0;
-  for (const { n, start, end } of markers) {
-    const precedingText = text.slice(cursor, start).replace(/[ \t]+$/, "");
-    result += precedingText + render(n, precedingText);
-    cursor = end;
+  for (const [from, to] of ranges) {
+    result += text.slice(cursor, from).replace(/[ \t]+$/, "");
+    cursor = to;
   }
   return result + text.slice(cursor);
-}
-
-/** Remove citation markers when copying an answer or recalling it as model context. */
-export function stripCitations(text: string): string {
-  return mapCitations(text, parseCitations(text).markers, () => "");
 }
 
 /** Seconds → "m:ss" or "h:mm:ss". */
