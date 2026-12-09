@@ -19,7 +19,19 @@ describe("numbered citation markers", () => {
     );
   });
 
-  it.each(["[1, 2]", "[1,2]", "[0]", "[01]", "[+1]", "[ 1 ]", "[1000]"])(
+  it.each([
+    "[1, 2]",
+    "[1,2]",
+    "[1,\n2]",
+    "[1,\r\n2]",
+    "[1,  \n2]",
+    "[1,  \r\n2]",
+    "[0]",
+    "[01]",
+    "[+1]",
+    "[ 1 ]",
+    "[1000]",
+  ])(
     "flags %s as malformed while keeping valid markers and original prose",
     (marker) => {
       const text = `Cited [1], malformed ${marker}.`;

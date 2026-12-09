@@ -131,11 +131,20 @@ describe("runEvalSuite", () => {
     expect(summary.passed).toBe(true);
   });
 
-  it("scores a failed first catalog search as a miss even when its retry hits", async () => {
+  it.each([
+    { failure: "missing", payload: undefined },
+    { failure: "errored", payload: { isError: true, result: { evidence: [citation] } } },
+    { failure: "invalid", payload: { result: { evidence: [citation, { n: 0 }] } } },
+  ])("scores the first search as a miss when its result is $failure and the retry hits", async ({ payload }) => {
     const output = agentOutput("Found on retry [1].");
+    const firstCall = searchCall("failed");
     mocks.generate.mockResolvedValueOnce({
       ...output,
-      toolCalls: [searchCall("failed"), ...output.toolCalls],
+      toolCalls: [firstCall, ...output.toolCalls],
+      toolResults: [
+        ...(payload ? [{ payload: { ...firstCall.payload, ...payload } }] : []),
+        ...output.toolResults,
+      ],
     });
 
     const { results } = await runEvalSuite({
@@ -150,6 +159,39 @@ describe("runEvalSuite", () => {
       citations: [citation],
       citationsValid: true,
       retrieval: { recall: 0, reciprocalRank: 0 },
+    });
+  });
+
+  it("scores the first search in call order when results arrive in reverse", async () => {
+    const output = agentOutput("Found on first search [1].");
+    const secondCall = searchCall("second");
+    const secondCitation = {
+      ...citation,
+      n: 2,
+      citationId: "another-chunk",
+      url: "https://www.youtube.com/watch?v=def&t=15",
+    };
+    mocks.generate.mockResolvedValueOnce({
+      ...output,
+      toolCalls: [...output.toolCalls, secondCall],
+      toolResults: [
+        { payload: { ...secondCall.payload, result: { evidence: [secondCitation] } } },
+        ...output.toolResults,
+      ],
+    });
+
+    const { results } = await runEvalSuite({
+      userId: "eval-user",
+      cases: [
+        { id: "answer", query: "answerable", expectedEvidence },
+        { id: "refusal", query: "unsupported", expectRefusal: true },
+      ],
+    });
+
+    expect(results[0]).toMatchObject({
+      citations: [citation, secondCitation],
+      citationsValid: true,
+      retrieval: { recall: 1, reciprocalRank: 1 },
     });
   });
 
@@ -218,6 +260,7 @@ describe("runEvalSuite", () => {
   it("fails answers and refusals that contain malformed numeric markers", async () => {
     mocks.generate.mockResolvedValueOnce(agentOutput("Grounded [1], malformed [1, 2]."));
     mocks.generate.mockResolvedValueOnce(agentOutput("The catalog does not cover it [0]."));
+    mocks.generate.mockResolvedValueOnce(agentOutput("The catalog does not cover that [1,\n2]."));
 
     const { results, summary } = await runEvalSuite({
       userId: "eval-user",
@@ -225,11 +268,12 @@ describe("runEvalSuite", () => {
       cases: [
         { id: "bad-citation", query: "answerable", expectedEvidence },
         { id: "refusal", query: "unsupported", expectRefusal: true },
+        { id: "multiline-refusal", query: "also unsupported", expectRefusal: true },
       ],
     });
 
-    expect(results.map((result) => result.citationsValid)).toEqual([false, false]);
-    expect(results[1]?.refused).toBe(true);
+    expect(results.map((result) => result.citationsValid)).toEqual([false, false, false]);
+    expect(results.slice(1).map(({ refused }) => refused)).toEqual([true, true]);
     expect(summary.failures).toContain("citationAccuracy");
   });
 });

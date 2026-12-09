@@ -51,10 +51,11 @@ type MarkdownRoot = ReturnType<typeof fromMarkdown>;
 type MarkdownNode = MarkdownRoot | MarkdownRoot["children"][number];
 
 // Consume escaped brackets and backslashes before looking for numeric markers.
-const numericMarker = /\\[\\[]|\[([ \t]*[+-]?\d+(?:[ \t]*,[ \t]*[+-]?\d+)*[ \t]*)\]/g;
+const numericMarker =
+  /\\[\\[]|\[([ \t\r\n]*[+-]?\d+(?:[ \t\r\n]*,[ \t\r\n]*[+-]?\d+)*[ \t\r\n]*)\]/g;
 
 /**
- * Scan Markdown prose for [1] through [999]. Bracketed integers with signs, spaces or tabs,
+ * Scan Markdown prose for [1] through [999]. Bracketed integers with signs, whitespace,
  * leading zeroes, or values outside that range are malformed, as are comma-separated
  * integer lists. Code, links, escaped brackets, and other bracketed text are ignored.
  */
@@ -62,24 +63,37 @@ export function parseCitations(text: string) {
   const markers: CitationMarker[] = [];
   let malformed = false;
 
-  function scan(node: MarkdownNode): void {
-    if (node.type === "link" || node.type === "linkReference") return;
-    if ("children" in node) {
-      node.children.forEach(scan);
-    } else if (node.type === "text" && node.position) {
-      const { start, end } = node.position;
-      if (start.offset === undefined || end.offset === undefined) return;
-      for (const match of text.slice(start.offset, end.offset).matchAll(numericMarker)) {
-        if (match[1] === undefined) continue;
-        const n = Number(match[1]);
-        if (n < 1 || n > MAX_CITATION_NUMBER || String(n) !== match[1]) {
-          malformed = true;
-        } else {
-          const offset = start.offset + match.index;
-          markers.push({ n, start: offset, end: offset + match[0].length });
-        }
+  function scanProse(start: number | undefined, end: number | undefined) {
+    if (start === undefined || end === undefined) return;
+    for (const match of text.slice(start, end).matchAll(numericMarker)) {
+      if (match[1] === undefined) continue;
+      const n = Number(match[1]);
+      if (n < 1 || n > MAX_CITATION_NUMBER || String(n) !== match[1]) {
+        malformed = true;
+      } else {
+        const offset = start + match.index;
+        markers.push({ n, start: offset, end: offset + match[0].length });
       }
     }
+  }
+
+  function scan(node: MarkdownNode): void {
+    if (node.type === "link" || node.type === "linkReference" || !("children" in node)) return;
+
+    let start: number | undefined;
+    let end: number | undefined;
+    for (const child of node.children) {
+      // Markdown hard breaks split neighboring prose into separate text nodes.
+      if (child.type === "text" || child.type === "break") {
+        start ??= child.position?.start.offset;
+        end = child.position?.end.offset;
+      } else {
+        scanProse(start, end);
+        start = end = undefined;
+        scan(child);
+      }
+    }
+    scanProse(start, end);
   }
 
   scan(fromMarkdown(text));
