@@ -26,10 +26,10 @@ function printRetrieval(retrieval: RetrievalSummary): void {
 }
 
 function printCost(cost: CostSummary): void {
-  const total = cost.missingCostCalls > 0
-    ? `partial total ${usd(cost.totalUsd)}, ${cost.missingCostCalls} calls without valid cost`
-    : `total ${usd(cost.totalUsd)}`;
-  row("$/case", `${usd(cost.usdPerCase)} (${total})`);
+  const spend = cost.missingCostCalls > 0
+    ? `${usd(cost.usdPerCase)} partial (total ${usd(cost.totalUsd)} partial, ${cost.missingCostCalls} calls without valid cost)`
+    : `${usd(cost.usdPerCase)} (total ${usd(cost.totalUsd)})`;
+  row("$/case", spend);
   row("latency p50/p95", `${secs(cost.p50Ms)} / ${secs(cost.p95Ms)}`);
 }
 

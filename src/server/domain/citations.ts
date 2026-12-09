@@ -1,4 +1,6 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { gfm } from "micromark-extension-gfm";
 import { z } from "zod";
 
 import type { Evidence } from "~/server/domain/types";
@@ -50,53 +52,77 @@ export type CitationMarker = { n: number; start: number; end: number };
 type MarkdownRoot = ReturnType<typeof fromMarkdown>;
 type MarkdownNode = MarkdownRoot | MarkdownRoot["children"][number];
 
-// Consume escaped brackets and backslashes before looking for numeric markers.
-const numericMarker =
-  /\\[\\[]|\[([ \t\r\n]*[+-]?\d+(?:[ \t\r\n]*,[ \t\r\n]*[+-]?\d+)*[ \t\r\n]*)\]/g;
+// Streamdown renders answers with remark-gfm, so parse the same dialect: a bare URL is a link.
+const markdownOptions = {
+  extensions: [gfm()],
+  mdastExtensions: [gfmFromMarkdown()],
+};
+
+// A valid marker in the source. Escaped brackets and backslashes are consumed first.
+const sourceMarker = /\\[\\[]|\[([1-9]\d{0,2})\]/g;
+// Anything shaped like a citation in the rendered prose: bracketed integers or integer lists.
+const citationShaped = /\[\s*[+-]?\d+(?:\s*,\s*[+-]?\d+)*\s*,?\s*\]/g;
+const validMarker = /^\[[1-9]\d{0,2}\]$/;
+// A lone number of four or more digits reads as prose, such as a year.
+const proseNumber = /^\[[1-9]\d{3,}\]$/;
 
 /**
- * Scan Markdown prose for [1] through [999]. Bracketed integers with signs, whitespace,
- * leading zeroes, or values outside that range are malformed, as are comma-separated
- * integer lists. Code, links, escaped brackets, and other bracketed text are ignored.
+ * Find citation markers where Markdown renders prose, skipping code, HTML, links and footnotes.
+ * Markers are `[1]` through `[999]`, one number per bracket. Any other bracketed integer or
+ * integer list, such as `[0]`, `[01]`, `[ 1 ]` or `[1, 2]`, makes the answer `malformed`.
  */
 export function parseCitations(text: string) {
   const markers: CitationMarker[] = [];
   let malformed = false;
+  // micromark drops a leading byte order mark from its offsets.
+  const shift = text.startsWith("\uFEFF") ? 1 : 0;
 
-  function scanProse(start: number | undefined, end: number | undefined) {
-    if (start === undefined || end === undefined) return;
-    for (const match of text.slice(start, end).matchAll(numericMarker)) {
-      if (match[1] === undefined) continue;
-      const n = Number(match[1]);
-      if (n < 1 || n > MAX_CITATION_NUMBER || String(n) !== match[1]) {
-        malformed = true;
-      } else {
-        const offset = start + match.index;
-        markers.push({ n, start: offset, end: offset + match[0].length });
+  function scanProse(nodes: readonly MarkdownNode[]) {
+    // Check the text as rendered, so a quote's `> ` prefixes cannot split a malformed group.
+    const prose = nodes.map((node) => (node.type === "text" ? node.value : "\n")).join("");
+    for (const [shaped] of prose.matchAll(citationShaped)) {
+      if (!validMarker.test(shaped) && !proseNumber.test(shaped)) malformed = true;
+    }
+    // Take valid markers from the source, whose offsets the renderer and copy button replace.
+    for (const node of nodes) {
+      const { start, end } = node.position ?? {};
+      if (node.type !== "text" || start?.offset === undefined || end?.offset === undefined) {
+        continue;
+      }
+      const from = start.offset + shift;
+      for (const match of text.slice(from, end.offset + shift).matchAll(sourceMarker)) {
+        if (match[1] === undefined) continue;
+        const offset = from + match.index;
+        markers.push({ n: Number(match[1]), start: offset, end: offset + match[0].length });
       }
     }
   }
 
   function scan(node: MarkdownNode): void {
-    if (node.type === "link" || node.type === "linkReference" || !("children" in node)) return;
+    if (
+      node.type === "link" ||
+      node.type === "linkReference" ||
+      node.type === "footnoteDefinition" ||
+      !("children" in node)
+    ) {
+      return;
+    }
 
-    let start: number | undefined;
-    let end: number | undefined;
+    let prose: MarkdownNode[] = [];
     for (const child of node.children) {
-      // Markdown hard breaks split neighboring prose into separate text nodes.
+      // Hard breaks split neighboring prose into separate text nodes.
       if (child.type === "text" || child.type === "break") {
-        start ??= child.position?.start.offset;
-        end = child.position?.end.offset;
+        prose.push(child);
       } else {
-        scanProse(start, end);
-        start = end = undefined;
+        scanProse(prose);
+        prose = [];
         scan(child);
       }
     }
-    scanProse(start, end);
+    scanProse(prose);
   }
 
-  scan(fromMarkdown(text));
+  scan(fromMarkdown(text, markdownOptions));
   return { markers, malformed };
 }
 

@@ -30,7 +30,7 @@ describe("numbered citation markers", () => {
     "[01]",
     "[+1]",
     "[ 1 ]",
-    "[1000]",
+    "[2,]",
   ])(
     "flags %s as malformed while keeping valid markers and original prose",
     (marker) => {
@@ -53,6 +53,30 @@ describe("numbered citation markers", () => {
 
     expect(parseCitations(text)).toEqual({ markers: [], malformed: false });
     expect(stripCitations(text)).toBe(text);
+  });
+
+  it("ignores markers that GFM renders as part of a link or an omitted footnote", () => {
+    const text = "See https://example.org/a[9]/b and www.example.org/[2].\n\n[^x]: Note [3].";
+
+    expect(parseCitations(text)).toEqual({ markers: [], malformed: false });
+    expect(stripCitations(text)).toBe(text);
+  });
+
+  it("flags a malformed group split across quoted lines", () => {
+    expect(parseCitations("Cited [1].\n\n> Related [1,\n> 2].").malformed).toBe(true);
+  });
+
+  it("reads a lone number of four or more digits as prose", () => {
+    expect(parseCitations("Founded [2023], cited [1].")).toEqual({
+      markers: [{ n: 1, start: 22, end: 25 }],
+      malformed: false,
+    });
+  });
+
+  it("keeps offsets on the original text after a byte order mark", () => {
+    const text = "\uFEFFFirst [1] and last [2]";
+
+    expect(stripCitations(text)).toBe("\uFEFFFirst and last");
   });
 
   it("strips markers from copied prose and preserves paragraph breaks", () => {
