@@ -1,5 +1,8 @@
 "use client";
 
+// Either lazy chat chunk can evaluate schemas first.
+import "./chat-schema-config";
+
 import type { ChatStatus, UIMessage } from "ai";
 import { Check, Copy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
