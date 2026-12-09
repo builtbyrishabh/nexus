@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { act, createElement } from "react";
+import { act, type ComponentProps, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { UIMessage } from "ai";
@@ -85,10 +85,15 @@ describe("citationRegistry", () => {
   });
 });
 
+/** Render `AnswerText` with the markers `CitedAnswer` would parse from its text. */
+function answerText(props: Omit<ComponentProps<typeof AnswerText>, "numbers">) {
+  return createElement(AnswerText, { ...props, numbers: parseCitations(props.text).numbers });
+}
+
 describe("AnswerText", () => {
   it("renders assistant Markdown as structured content", () => {
     const html = renderToStaticMarkup(
-      createElement(AnswerText, {
+      answerText({
         text: "## Pricing\n\n- Raise the price\n- Improve delivery",
         citations: new Map(),
       }),
@@ -101,7 +106,7 @@ describe("AnswerText", () => {
   it("renders a resolved marker as a compact numbered source control", () => {
     const citations = new Map([[citation.n, citation]]);
     const html = renderToStaticMarkup(
-      createElement(AnswerText, {
+      answerText({
         text: "Charge more [1].",
         citations,
       }),
@@ -140,7 +145,7 @@ describe("AnswerText", () => {
     };
     const repeated = { ...first, n: 7 };
     const html = renderToStaticMarkup(
-      createElement(AnswerText, {
+      answerText({
         text: "Volume compounds [6][2]. Again [7].",
         citations: new Map([[6, first], [2, second], [7, repeated]]),
       }),
@@ -153,7 +158,7 @@ describe("AnswerText", () => {
 
   it("collapses consecutive markers for the same chunk", () => {
     const html = renderToStaticMarkup(
-      createElement(AnswerText, {
+      answerText({
         text: "First [1][1], second [1] [1], third [1][2]. Again [2].",
         citations: new Map([[1, citation], [2, { ...citation, n: 2 }]]),
       }),
@@ -164,7 +169,7 @@ describe("AnswerText", () => {
 
   it("keeps repeated markers separated by prose", () => {
     const html = renderToStaticMarkup(
-      createElement(AnswerText, { text: "One [1]. [1]", citations: new Map([[1, citation]]) }),
+      answerText({ text: "One [1]. [1]", citations: new Map([[1, citation]]) }),
     );
 
     expect(html.match(/aria-label="Open source 1"/g)).toHaveLength(2);
@@ -180,7 +185,7 @@ describe("AnswerText", () => {
 
     try {
       await act(() => {
-        root.render(createElement(AnswerText, {
+        root.render(answerText({
           text: "First claim [1].\n\nSecond claim [2",
           citations: new Map([[1, citation]]),
           onCitationClick,
@@ -193,7 +198,7 @@ describe("AnswerText", () => {
       expect(container.querySelectorAll("button")).toHaveLength(1);
 
       await act(() => {
-        root.render(createElement(AnswerText, {
+        root.render(answerText({
           text: "First claim [1].\n\nSecond claim [2].",
           citations: new Map([[1, citation], [2, second]]),
           onCitationClick,
@@ -214,7 +219,7 @@ describe("AnswerText", () => {
 
   it("hides an unresolved marker and leaves a partial marker visible", () => {
     const html = renderToStaticMarkup(
-      createElement(AnswerText, {
+      answerText({
         text: "Unsupported [7] marker. Streaming [1",
         citations: new Map([[citation.n, citation]]),
       }),
@@ -228,7 +233,7 @@ describe("AnswerText", () => {
   it("keeps Markdown structure around chips and skips markers inside autolinks", () => {
     const second = { ...citation, n: 2, citationId: "chunk-2" };
     const html = renderToStaticMarkup(
-      createElement(AnswerText, {
+      answerText({
         text: "# Pricing [1]\n\n- [ ] Raise it [2]\n\nClaim [1] —www.example.org/a[9]/b and [2].",
         citations: new Map([[1, citation], [2, second], [9, { ...citation, n: 9 }]]),
       }),
@@ -253,7 +258,7 @@ describe("AnswerText", () => {
 
   it("renders model-supplied link labels as ordinary text", () => {
     const html = renderToStaticMarkup(
-      createElement(AnswerText, {
+      answerText({
         text: "Try [this resource](https://example.com/) for more.",
         citations: new Map(),
       }),

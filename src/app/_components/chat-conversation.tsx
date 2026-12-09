@@ -50,6 +50,7 @@ function PlainText({ text }: { text: string }) {
   return <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</p>;
 }
 
+/** An answer before Markdown formatting; citation markers are UI metadata, not prose. */
 function PlainAnswer({ message }: CitedAnswerProps) {
   return <PlainText text={stripCitations(textOf(message))} />;
 }

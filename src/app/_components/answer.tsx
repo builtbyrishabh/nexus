@@ -367,13 +367,13 @@ function remarkCitationChips({ chips }: { chips: Chips }) {
  */
 export function AnswerText({
   text,
-  numbers = parseCitations(text).numbers,
+  numbers,
   citations,
   streaming = false,
   onCitationClick,
 }: {
   text: string;
-  numbers?: readonly number[];
+  numbers: readonly number[];
   citations: ReadonlyMap<number, CatalogEvidence>;
   streaming?: boolean;
   onCitationClick?: (citation: CatalogEvidence) => void;

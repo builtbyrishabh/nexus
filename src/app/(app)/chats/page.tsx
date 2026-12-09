@@ -1,9 +1,10 @@
 "use client";
 
 import { useQueryState } from "nuqs";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { type ComponentProps, type ComponentType, lazy, Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 
+import type { ChatConversation as LoadedConversation } from "~/app/_components/chat-conversation";
 import { PromptBox } from "~/app/_components/prompt-box";
 import { firstCreatorName } from "~/app/_components/source-view";
 import { api } from "~/trpc/react";
@@ -11,9 +12,17 @@ import { api } from "~/trpc/react";
 const newThreadId = () => crypto.randomUUID();
 
 const loadChatConversation = () => import("~/app/_components/chat-conversation");
-const ChatConversation = lazy(async () => ({
-  default: (await loadChatConversation()).ChatConversation,
-}));
+
+// The conversation loads in its own chunk after the page. React keeps whatever this resolves to
+// for the session, so a transient failure gets one retry; after that, a missing chunk (such as
+// after a deploy) shows a reload prompt instead of crashing the app.
+type ChatConversationProps = ComponentProps<typeof LoadedConversation>;
+const ChatConversation = lazy<ComponentType<ChatConversationProps>>(() =>
+  loadChatConversation().catch(loadChatConversation).then(
+    (module) => ({ default: module.ChatConversation }),
+    () => ({ default: ChatLoadError }),
+  ),
+);
 
 function preloadChat() {
   void Promise.all([
@@ -44,10 +53,8 @@ function ChatsHarness() {
   );
   const sourcesQuery = api.imports.sources.useQuery();
 
-  // Fetch the conversation and answer renderer alongside the thread's history.
-  useEffect(() => {
-    if (activeId) preloadChat();
-  }, [activeId]);
+  // Fetch the conversation and answer renderer right after hydration, before the first submit.
+  useEffect(preloadChat, []);
 
   function startChat(text: string) {
     const threadId = draftThreadId;
@@ -66,7 +73,6 @@ function ChatsHarness() {
       ...(prev ?? []),
     ]);
 
-    preloadChat();
     void setActiveId(threadId); // shallow by default — page stays mounted
     setDraftThreadId(newThreadId());
   }
@@ -83,7 +89,7 @@ function ChatsHarness() {
 
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4">
-        <div className="w-full max-w-2xl" onInput={preloadChat}>
+        <div className="w-full max-w-2xl">
           <h1 className="mb-2 text-center text-3xl font-semibold text-foreground">
             Ask the catalog
           </h1>
@@ -144,6 +150,21 @@ function ChatsHarness() {
         onSeedSent={() => setCommittedSeed(null)}
       />
     </Suspense>
+  );
+}
+
+function ChatLoadError() {
+  return (
+    <div className="mx-auto flex max-w-3xl flex-col items-center gap-3 px-4 py-16 text-center">
+      <p className="text-muted-foreground">Couldn&apos;t load the chat.</p>
+      <button
+        type="button"
+        onClick={() => window.location.reload()}
+        className="rounded-full border bg-card px-4 py-1.5 text-sm hover:border-primary/30"
+      >
+        Reload
+      </button>
+    </div>
   );
 }
 
