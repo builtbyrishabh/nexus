@@ -46,12 +46,14 @@ describe("telemetry privacy", () => {
             value: sentinel,
             message: sentinel,
             stacktrace: {
+              type: "raw",
               frames: [
                 {
                   filename: url,
                   function: "load",
                   lineno: 10,
                   colno: 2,
+                  chunk_id: "chunk-1",
                   pre_context: [sentinel],
                   context_line: sentinel,
                   post_context: [sentinel],
@@ -77,12 +79,14 @@ describe("telemetry privacy", () => {
       {
         type: "TypeError",
         stacktrace: {
+          type: "raw",
           frames: [
             {
               filename: "https://example.com/chats",
               function: "load",
               lineno: 10,
               colno: 2,
+              chunk_id: "chunk-1",
             },
           ],
         },

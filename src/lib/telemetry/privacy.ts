@@ -14,6 +14,8 @@ const exceptionSchema = z.object({
   type: z.string().optional(),
   stacktrace: z
     .object({
+      // PostHog parses stacks by type; chunk_id maps minified frames to source maps.
+      type: z.literal("raw").optional(),
       frames: z.array(
         z.object({
           filename: z.string().optional(),
@@ -22,6 +24,7 @@ const exceptionSchema = z.object({
           colno: z.number().optional(),
           in_app: z.boolean().optional(),
           platform: z.string().optional(),
+          chunk_id: z.string().optional(),
         }),
       ),
     })

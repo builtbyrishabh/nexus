@@ -31,16 +31,24 @@ export function answerTelemetry(
         time_to_first_text_ms: firstTextAt - startedAt,
       }),
     };
-    after(async () => {
-      await captureEvent(userId, { event: "chat_answer_finished", properties });
-      if (outcome === "failed") {
-        await captureException(
-          error,
-          { source: "chat", code: "chat_failed" },
-          userId,
-        );
-      }
-    });
+    // Aborts can land after the response closes, so after() may not keep that delivery alive.
+    try {
+      after(async () => {
+        await captureEvent(userId, {
+          event: "chat_answer_finished",
+          properties,
+        });
+        if (outcome === "failed") {
+          await captureException(
+            error,
+            { source: "chat", code: "chat_failed" },
+            userId,
+          );
+        }
+      });
+    } catch {
+      // Mastra calls some terminal callbacks unguarded; telemetry must not reach the agent loop.
+    }
   }
 
   return {
