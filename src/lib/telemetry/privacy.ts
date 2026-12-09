@@ -138,11 +138,10 @@ function scrubValue(value: unknown): unknown {
   if (typeof value === "string") {
     try {
       const url = new URL(value);
-      // data: and javascript: URLs can carry user text. Other host-less values such as the
-      // SDK's "web:javascript" frame platform only look like URLs.
-      if (url.protocol === "data:" || url.protocol === "javascript:")
-        return undefined;
-      if (!url.host) return value;
+      // SDK platforms and runtime frames ("web:javascript", "node:internal/...") only look
+      // like URLs. Other schemes (data:, javascript:, ...) can carry user text, so drop them.
+      if (url.protocol === "web:" || url.protocol === "node:") return value;
+      if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
       url.username = "";
       url.password = "";
       url.search = "";
