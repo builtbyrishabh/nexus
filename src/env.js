@@ -44,7 +44,7 @@ export const env = createEnv({
      */
     RERANK_MODEL: z.string().default("cohere/rerank-v5-fast"),
     /** LLM judge for the eval scorers (Faithfulness/Answer-Relevancy/Context-Precision). */
-    EVAL_MODEL: z.string().default("openai/gpt-5.6-luna"),
+    EVAL_MODEL: z.string().default("openai/gpt-6-luna"),
     /** Clerk user whose persisted source library the production eval exercises. */
     EVAL_USER_ID: z.string().min(1).optional(),
     /**
