@@ -69,6 +69,9 @@ describe("retrieval source-library scope", () => {
     expect(queries[0]?.sql).toMatch(
       /set_config\('hnsw\.iterative_scan', 'strict_order', true\)/,
     );
+    expect(queries[0]?.sql).toMatch(
+      /set_config\('hnsw\.ef_search', '100', true\)/,
+    );
     expect(queries[1]?.sql).toContain("ORDER BY c.embedding <=>");
     expect(mocks.execute).toHaveBeenCalledOnce();
   });
