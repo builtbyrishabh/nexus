@@ -274,6 +274,9 @@ describe("AnswerText", () => {
 
     try {
       await act(() => render(true));
+      // While streaming, the unclosed backtick is repaired into code, so its marker isn't a chip.
+      expect(container.textContent).not.toContain("Example `");
+      expect(container.querySelectorAll('[aria-label="Open source 1"]')).toHaveLength(1);
       const chip = container.querySelector<HTMLButtonElement>('[aria-label="Open source 1"]');
       if (!chip) throw new Error("Expected a citation chip");
       chip.focus();

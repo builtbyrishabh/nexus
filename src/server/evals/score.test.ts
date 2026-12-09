@@ -155,6 +155,6 @@ it("scores context precision as zero without asking a judge when no evidence was
 
   const scores = await scoreAnswer({ ...followUp, contextTexts: [], answer });
 
-  expect(scores.contextPrecision).toBe(0);
+  expect(scores).toEqual({ faithfulness: 1, answerRelevancy: 1, contextPrecision: 0 });
   expect(userPrompts(model).some((prompt) => prompt.includes("Context pieces to evaluate"))).toBe(false);
 });
