@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryState } from "nuqs";
-import { Suspense, useEffect, useState } from "react";
+import { type ComponentProps, Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 
 import { ChatConversation, loadCitedAnswer } from "~/app/_components/chat-conversation";
@@ -27,10 +27,6 @@ function ChatsHarness() {
     text: string;
   } | null>(null);
 
-  const messagesQuery = api.chats.messages.useQuery(
-    { threadId: activeId ?? "" },
-    { enabled: Boolean(activeId) },
-  );
   const sourcesQuery = api.imports.sources.useQuery();
 
   // Fetch the answer renderer alongside the thread's history, not after it.
@@ -40,8 +36,6 @@ function ChatsHarness() {
 
   function startChat(text: string) {
     const threadId = draftThreadId;
-    // A freshly minted thread has no history, so skip fetching it.
-    utils.chats.messages.setData({ threadId }, []);
     // Set the seed synchronously, before the `?id=` flip, so the conversation renders with it on
     // the first frame — no gap.
     setCommittedSeed({ threadId, text });
@@ -115,17 +109,42 @@ function ChatsHarness() {
   const seedForActive =
     committedSeed?.threadId === activeId ? committedSeed.text : null;
 
-  if (messagesQuery.isLoading) {
-    return <ChatSkeleton />;
+  return (
+    <ThreadConversation
+      key={activeId}
+      threadId={activeId}
+      seed={seedForActive}
+      onSeedSent={() => setCommittedSeed(null)}
+    />
+  );
+}
+
+function ThreadConversation({
+  threadId,
+  seed,
+  onSeedSent,
+}: Pick<ComponentProps<typeof ChatConversation>, "threadId" | "seed" | "onSeedSent">) {
+  const messagesQuery = api.chats.messages.useQuery(
+    { threadId },
+    { enabled: !seed, staleTime: 0, retry: false, trpc: { abortOnUnmount: true } },
+  );
+  const [initialMessages, setInitialMessages] =
+    useState<ComponentProps<typeof ChatConversation>["initialMessages"]>();
+  const history = initialMessages ?? messagesQuery.data ?? [];
+
+  // useChat reads history only on mount. Wait once per visit, even for a cached thread.
+  // A failed or paused fetch can use the cached history, and later refetches keep the chat mounted.
+  if (!initialMessages) {
+    if (messagesQuery.isFetching) return <ChatSkeleton />;
+    setInitialMessages(history);
   }
 
   return (
     <ChatConversation
-      key={activeId}
-      threadId={activeId}
-      initialMessages={messagesQuery.data ?? []}
-      seed={seedForActive}
-      onSeedSent={() => setCommittedSeed(null)}
+      threadId={threadId}
+      initialMessages={history}
+      seed={seed}
+      onSeedSent={onSeedSent}
     />
   );
 }

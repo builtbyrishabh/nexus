@@ -51,6 +51,7 @@ function creatorInstructions(
 }
 
 export const NEXUS_MAX_STEPS = 30;
+export const NEXUS_HISTORY_LIMIT = 20;
 
 /**
  * Postgres-backed Mastra storage on the same DATABASE_URL as Drizzle (Mastra owns its own
@@ -67,7 +68,7 @@ const model = gatewayModel(env.GEN_MODEL);
 export const nexusMemory = new Memory({
   storage,
   options: {
-    lastMessages: 20,
+    lastMessages: NEXUS_HISTORY_LIMIT,
     generateTitle: {
       model,
       instructions: "Write a short, specific title for this conversation.",
