@@ -40,6 +40,9 @@
     "drizzle-orm": "^0.45.2",
     "gpt-tokenizer": "^4.0.0",
     "lucide-react": "^1.47.0",
+    "mdast-util-from-markdown": "^2.0.3",
+    "mdast-util-gfm": "^3.1.0",
+    "micromark-extension-gfm": "^3.0.0",
     "nanoid": "^6.0.1",
     "next": "^15.5.29",
     "next-themes": "^0.4.6",
@@ -65,6 +68,7 @@
   "devDependencies": {
     "@mastra/evals": "^1.10.0",
     "@tailwindcss/postcss": "^4.0.15",
+    "@types/mdast": "^4.0.4",
     "@types/node": "^20.14.10",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

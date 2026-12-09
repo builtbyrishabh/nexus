@@ -186,7 +186,7 @@ export function ChatConversation({
                       <CitedAnswer
                         message={message}
                         threadId={threadId}
-                        showSources={status !== "streaming" || !isCurrentAssistant}
+                        streaming={status === "streaming" && isCurrentAssistant}
                       />
                     </Suspense>
                   ) : (

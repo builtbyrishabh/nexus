@@ -1,15 +1,18 @@
 "use client";
 
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
+import type { Link } from "mdast";
 import {
   type ComponentProps,
   createContext,
   memo,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
+import { defaultRemarkPlugins } from "streamdown";
 
 import { textOf } from "~/app/_components/message-text";
 import { MessageResponse } from "~/components/ai-elements/message-response";
@@ -17,8 +20,8 @@ import { captureEvent } from "~/lib/telemetry/client";
 import { isSecureYouTubeVideoUrl } from "~/lib/youtube-url";
 import {
   catalogSearchResultSchema,
-  mapCitations,
   parseCitations,
+  remarkCitations,
   type CatalogEvidence,
 } from "~/server/domain/citations";
 
@@ -50,13 +53,13 @@ export function citationRegistry(
 
 /** Resolve cited chunks in order of first mention. */
 export function citedSources(
-  text: string,
+  numbers: readonly number[],
   citations: ReadonlyMap<number, CatalogEvidence>,
 ): CatalogEvidence[] {
   const sources: CatalogEvidence[] = [];
   const seen = new Set<string>();
 
-  for (const { n } of parseCitations(text)) {
+  for (const n of numbers) {
     const citation = citations.get(n);
     if (!citation || seen.has(citation.citationId)) continue;
     seen.add(citation.citationId);
@@ -272,11 +275,12 @@ export function SourceDetail({
 export const CitedAnswer = memo(function CitedAnswer({
   message,
   threadId,
-  showSources = true,
+  streaming = false,
 }: {
   message: UIMessage;
   threadId: string;
-  showSources?: boolean;
+  /** The answer is still arriving: repair its unfinished Markdown and hold back the sources. */
+  streaming?: boolean;
 }) {
   const [selectedSource, setSelectedSource] =
     useState<CatalogEvidence | null>(null);
@@ -296,17 +300,20 @@ export const CitedAnswer = memo(function CitedAnswer({
   }
   const text = textOf(message);
   const citations = citationRegistry(message);
+  const { numbers } = parseCitations(text);
 
   return (
     <>
       <AnswerText
         text={text}
+        numbers={numbers}
         citations={citations}
+        streaming={streaming}
         onCitationClick={(citation) => openSource(citation, "inline")}
       />
-      {showSources && (
+      {!streaming && (
         <SourcesFooter
-          sources={citedSources(text, citations)}
+          sources={citedSources(numbers, citations)}
           onSourceClick={(citation) => openSource(citation, "sources")}
         />
       )}
@@ -355,32 +362,57 @@ function AnswerLink({
 
 const answerComponents = { a: AnswerLink };
 
+/** Chip number for each marker number that resolves to a cited source. */
+type Chips = Record<number, number>;
+
+/** Remark plugin: markers become chip links, and a marker repeating the previous chip collapses. */
+function remarkCitationChips({ chips }: { chips: Chips }) {
+  let previous: number | undefined;
+  return remarkCitations((n, followsMarker): Link | null => {
+    if (!followsMarker) previous = undefined;
+    const chip = chips[n];
+    if (!chip || chip === previous) return null;
+    previous = chip;
+    return { type: "link", url: `${CITATION_PREFIX}${chip}`, children: [{ type: "text", value: String(chip) }] };
+  });
+}
+
 /**
  * Render citation chips in order of first mention within the answer. Adjacent markers for the
- * same source collapse into one chip.
+ * same source collapse into one chip. Chips replace markers in the parsed Markdown tree, so only
+ * markers Streamdown renders as prose become chips.
  */
 export function AnswerText({
   text,
+  numbers,
   citations,
+  streaming = false,
   onCitationClick,
 }: {
   text: string;
+  numbers: readonly number[];
   citations: ReadonlyMap<number, CatalogEvidence>;
+  streaming?: boolean;
   onCitationClick?: (citation: CatalogEvidence) => void;
 }) {
-  const context = { sources: citedSources(text, citations), onCitationClick };
-  const citationNumbers = new Map(
-    context.sources.map((citation, index) => [citation.citationId, index + 1]),
+  const sources = citedSources(numbers, citations);
+  const chipNumbers = new Map(sources.map(({ citationId }, index) => [citationId, index + 1]));
+  const chips: Chips = {};
+  for (const [n, { citationId }] of citations) {
+    const chip = chipNumbers.get(citationId);
+    if (chip) chips[n] = chip;
+  }
+  // A stable list lets Streamdown keep finished blocks; the options key its processor cache.
+  const chipsKey = JSON.stringify(chips);
+  const remarkPlugins = useMemo(
+    () => [
+      ...Object.values(defaultRemarkPlugins),
+      [remarkCitationChips, { chips }] satisfies [typeof remarkCitationChips, { chips: Chips }],
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chipsKey is chips by value
+    [chipsKey],
   );
-  let previousNumber: number | undefined;
-  const markdown = mapCitations(text, (n, precedingText) => {
-    if (precedingText) previousNumber = undefined;
-    const citation = citations.get(n);
-    const number = citation && citationNumbers.get(citation.citationId);
-    if (!number || number === previousNumber) return "";
-    previousNumber = number;
-    return `[${number}](${CITATION_PREFIX}${number})`;
-  });
+  const context = { sources, onCitationClick };
   // Keep Streamdown from completing a citation in progress as a Markdown link.
   const remend = /\[[1-9]\d{0,2}$/.test(text) ? partialCitationRemend : undefined;
 
@@ -389,9 +421,14 @@ export function AnswerText({
       <MessageResponse
         className="min-w-0 [overflow-wrap:anywhere] text-[0.975rem] leading-7 [&_[data-streamdown=table]]:max-w-full"
         components={answerComponents}
+        // Repair unfinished Markdown only while streaming. Streamdown re-renders on `isAnimating`,
+        // not on `parseIncompleteMarkdown`, so the finished answer drops the repair in place.
+        isAnimating={streaming}
+        parseIncompleteMarkdown={streaming}
+        remarkPlugins={remarkPlugins}
         remend={remend}
       >
-        {markdown}
+        {text}
       </MessageResponse>
     </CitationContext>
   );

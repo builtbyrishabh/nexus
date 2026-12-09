@@ -1,5 +1,6 @@
 import type { UIMessage } from "ai";
 import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { prerenderToNodeStream } from "react-dom/static";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -89,7 +90,7 @@ const plainAnswer: UIMessage[] = [
   {
     id: "answer",
     role: "assistant",
-    parts: [{ type: "text", text: "Practice daily [1]." }],
+    parts: [{ type: "text", text: "Practice daily [6][9]." }],
   },
 ];
 
@@ -106,6 +107,24 @@ async function conversationWithFlakyRenderer(failures: number) {
 
 afterEach(() => {
   vi.doUnmock("~/app/_components/answer");
+});
+
+it("shows citation-stripped text while the answer renderer loads", async () => {
+  vi.resetModules();
+  const { ChatConversation } = await import("~/app/_components/chat-conversation");
+  // The synchronous server render takes the Suspense fallback on a cold load.
+  const html = renderToStaticMarkup(
+    createElement(TooltipProvider, {
+      children: createElement(ChatConversation, {
+        threadId: "thread-1",
+        initialMessages: plainAnswer,
+      }),
+    }),
+  );
+
+  expect(html).not.toContain("data-streamdown");
+  expect(html).not.toMatch(/\[6\]|\[9\]/);
+  expect(html).toContain("Practice daily.");
 });
 
 it("retries a renderer download that fails once", async () => {

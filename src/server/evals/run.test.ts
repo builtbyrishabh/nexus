@@ -1,3 +1,5 @@
+import { embed } from "ai";
+import { MockEmbeddingModelV4 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const id = "459bbd2d-98ab-4682-acd9-a33ae1a702f8";
@@ -8,11 +10,11 @@ const citation = {
   rawText: "Catalog evidence",
   title: "Example video",
   author: null,
-  url: "https://www.youtube.com/watch?v=abc&t=15",
+  url: "https://www.youtube.com/watch?v=abcdefghijk&t=15",
   startSec: 15,
   timestamp: "0:15",
 };
-const expectedEvidence = [{ videoId: "abc", startSec: 15 }];
+const expectedEvidence = [{ videoId: "abcdefghijk", startSec: 15 }];
 
 const mocks = vi.hoisted(() => ({
   generate: vi.fn(),
@@ -36,9 +38,11 @@ vi.mock("~/server/domain/source-library", () => ({
   loadSourceLibrary: mocks.loadSourceLibrary,
 }));
 
-const { citationsMatchEvidence, runEvalSuite, runRetrievalSuite } = await import(
-  "~/server/evals/run"
-);
+const { runEvalSuite, runRetrievalSuite } = await import("~/server/evals/run");
+
+function searchCall(toolCallId: string) {
+  return { payload: { toolName: "searchCreatorCatalog", toolCallId } };
+}
 
 /** A Mastra `generate` result with one search and two billed model steps. */
 function agentOutput(text: string) {
@@ -47,12 +51,12 @@ function agentOutput(text: string) {
     toolResults: [
       {
         payload: {
-          toolName: "searchCreatorCatalog",
+          ...searchCall("search").payload,
           result: { evidence: [citation] },
         },
       },
     ],
-    toolCalls: [{ payload: { toolName: "searchCreatorCatalog" } }],
+    toolCalls: [searchCall("search")],
     steps: [
       { providerMetadata: { gateway: { cost: "0.001" } } },
       { providerMetadata: { gateway: { cost: "0.0005" } } },
@@ -93,7 +97,7 @@ describe("runEvalSuite", () => {
       concurrency: 1,
       cases: [
         { id: "answer", query: "answerable", history, expectedEvidence },
-        { id: "refusal", query: "unsupported", expectRefusal: true },
+        { id: "refusal", query: "unsupported", history, expectRefusal: true },
       ],
     });
 
@@ -103,6 +107,18 @@ describe("runEvalSuite", () => {
     );
     const requestContext = mocks.generate.mock.calls[0]![1].requestContext;
     expect(requestContext.get("userId")).toBe("eval-user");
+    expect(mocks.scoreAnswer).toHaveBeenCalledWith({
+      query: "answerable",
+      history,
+      answer: "A grounded answer [1].",
+      contextTexts: [citation.text],
+    });
+    expect(mocks.assessUnsupportedAnswer).toHaveBeenCalledWith({
+      query: "unsupported",
+      history,
+      answer: "The catalog does not provide enough evidence.",
+      contextTexts: [citation.text],
+    });
     expect(results[0]).toMatchObject({
       citations: [citation],
       citationsValid: true,
@@ -113,6 +129,98 @@ describe("runEvalSuite", () => {
     expect(results[0]!.usage.costUsd).toBeCloseTo(0.0015);
     expect(results[1]!.refused).toBe(true);
     expect(summary.passed).toBe(true);
+  });
+
+  it.each([
+    { failure: "missing", payload: undefined },
+    { failure: "errored", payload: { isError: true, result: { evidence: [citation] } } },
+    { failure: "invalid", payload: { result: { evidence: [citation, { n: 0 }] } } },
+  ])("scores the first search as a miss when its result is $failure and the retry hits", async ({ payload }) => {
+    const output = agentOutput("Found on retry [1].");
+    const firstCall = searchCall("failed");
+    mocks.generate.mockResolvedValueOnce({
+      ...output,
+      toolCalls: [firstCall, ...output.toolCalls],
+      toolResults: [
+        ...(payload ? [{ payload: { ...firstCall.payload, ...payload } }] : []),
+        ...output.toolResults,
+      ],
+    });
+
+    const { results } = await runEvalSuite({
+      userId: "eval-user",
+      cases: [
+        { id: "answer", query: "answerable", expectedEvidence },
+        { id: "refusal", query: "unsupported", expectRefusal: true },
+      ],
+    });
+
+    expect(results[0]).toMatchObject({
+      citations: [citation],
+      citationsValid: true,
+      retrieval: { recall: 0, reciprocalRank: 0 },
+    });
+  });
+
+  it("scores the first search in call order when results arrive in reverse", async () => {
+    const output = agentOutput("Found on first search [1].");
+    const secondCall = searchCall("second");
+    const secondCitation = {
+      ...citation,
+      n: 2,
+      citationId: "another-chunk",
+      url: "https://www.youtube.com/watch?v=def&t=15",
+    };
+    mocks.generate.mockResolvedValueOnce({
+      ...output,
+      toolCalls: [...output.toolCalls, secondCall],
+      toolResults: [
+        { payload: { ...secondCall.payload, result: { evidence: [secondCitation] } } },
+        ...output.toolResults,
+      ],
+    });
+
+    const { results } = await runEvalSuite({
+      userId: "eval-user",
+      cases: [
+        { id: "answer", query: "answerable", expectedEvidence },
+        { id: "refusal", query: "unsupported", expectRefusal: true },
+      ],
+    });
+
+    expect(results[0]).toMatchObject({
+      citations: [citation, secondCitation],
+      citationsValid: true,
+      retrieval: { recall: 1, reciprocalRank: 1 },
+    });
+  });
+
+  it("counts missing or invalid costs on agent steps and retrieval calls", async () => {
+    mocks.generate.mockImplementationOnce(async () => {
+      await embed({
+        model: new MockEmbeddingModelV4({ doEmbed: { embeddings: [[1]], warnings: [] } }),
+        value: "search query",
+      });
+      return {
+        ...agentOutput("Grounded [1]."),
+        steps: ["0.001", "0", undefined, "", "-0.2", "1e999", 0.2].map((cost) => ({
+          providerMetadata: cost === undefined ? undefined : { gateway: { cost } },
+        })),
+      };
+    });
+
+    const { results, summary } = await runEvalSuite({
+      userId: "eval-user",
+      cases: [
+        { id: "answer", query: "answerable", expectedEvidence },
+        { id: "refusal", query: "unsupported", expectRefusal: true },
+      ],
+    });
+
+    expect(results.map(({ usage }) => usage.missingCostCalls)).toEqual([6, 0]);
+    expect(results[0]?.usage.costUsd).toBeCloseTo(0.001);
+    expect(summary.cost.missingCostCalls).toBe(6);
+    expect(summary.cost.totalUsd).toBeCloseTo(0.0025);
   });
 
   it("never counts a cited answer as a refusal", async () => {
@@ -148,11 +256,31 @@ describe("runEvalSuite", () => {
     expect(summary.failures).toContain("citationAccuracy");
     expect(summary.passed).toBe(false);
   });
+
+  it("fails answers and refusals that contain malformed numeric markers", async () => {
+    mocks.generate.mockResolvedValueOnce(agentOutput("Grounded [1], malformed [1, 2]."));
+    mocks.generate.mockResolvedValueOnce(agentOutput("The catalog does not cover it [0]."));
+    mocks.generate.mockResolvedValueOnce(agentOutput("The catalog does not cover that [1,\n2]."));
+
+    const { results, summary } = await runEvalSuite({
+      userId: "eval-user",
+      concurrency: 1,
+      cases: [
+        { id: "bad-citation", query: "answerable", expectedEvidence },
+        { id: "refusal", query: "unsupported", expectRefusal: true },
+        { id: "multiline-refusal", query: "also unsupported", expectRefusal: true },
+      ],
+    });
+
+    expect(results.map((result) => result.citationsValid)).toEqual([false, false, false]);
+    expect(results.slice(1).map(({ refused }) => refused)).toEqual([true, true]);
+    expect(summary.failures).toContain("citationAccuracy");
+  });
 });
 
 describe("runRetrievalSuite", () => {
   it("scores single-turn retrieval without the agent or a judge", async () => {
-    mocks.loadSourceLibrary.mockResolvedValue({ hasSources: true, allowedCreators: [] });
+    vi.clearAllMocks();
     mocks.retrieve.mockResolvedValue([
       {
         chunkId: id,
@@ -161,7 +289,7 @@ describe("runRetrievalSuite", () => {
         text: "Catalog evidence",
         score: 0.9,
         locator: { startSec: 20, endSec: 60 },
-        source: { title: "Example video", url: "https://www.youtube.com/watch?v=abc" },
+        source: { title: "Example video", url: "https://www.youtube.com/watch?v=abcdefghijk" },
       },
     ]);
 
@@ -185,13 +313,8 @@ describe("runRetrievalSuite", () => {
     });
     expect(results.map((result) => result.id)).toEqual(["single"]);
     expect(summary).toMatchObject({ recall: 1, mrr: 1, graded: 1 });
-  });
-});
-
-describe("citationsMatchEvidence", () => {
-  it("requires every numbered marker to resolve to returned evidence", () => {
-    expect(citationsMatchEvidence("Grounded [1].", [citation])).toBe(true);
-    expect(citationsMatchEvidence("No citation.", [citation])).toBe(true);
-    expect(citationsMatchEvidence("Mixed [1][2].", [citation])).toBe(false);
+    expect(mocks.generate).not.toHaveBeenCalled();
+    expect(mocks.scoreAnswer).not.toHaveBeenCalled();
+    expect(mocks.assessUnsupportedAnswer).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { act, createElement } from "react";
+import { act, type ComponentProps, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { UIMessage } from "ai";
@@ -15,6 +15,7 @@ import {
   citedSources,
   groupCitedSources,
 } from "~/app/_components/answer";
+import { parseCitations } from "~/server/domain/citations";
 
 const citation = {
   n: 1,
@@ -84,10 +85,15 @@ describe("citationRegistry", () => {
   });
 });
 
+/** Render `AnswerText` with the markers `CitedAnswer` would parse from its text. */
+function answerText(props: Omit<ComponentProps<typeof AnswerText>, "numbers">) {
+  return createElement(AnswerText, { ...props, numbers: parseCitations(props.text).numbers });
+}
+
 describe("AnswerText", () => {
   it("renders assistant Markdown as structured content", () => {
     const html = renderToStaticMarkup(
-      createElement(AnswerText, {
+      answerText({
         text: "## Pricing\n\n- Raise the price\n- Improve delivery",
         citations: new Map(),
       }),
@@ -100,7 +106,7 @@ describe("AnswerText", () => {
   it("renders a resolved marker as a compact numbered source control", () => {
     const citations = new Map([[citation.n, citation]]);
     const html = renderToStaticMarkup(
-      createElement(AnswerText, {
+      answerText({
         text: "Charge more [1].",
         citations,
       }),
@@ -113,6 +119,23 @@ describe("AnswerText", () => {
     expect(html).not.toContain('href="https://youtu.be/UF8uR6Z6KLc?t=65"');
   });
 
+  it("keeps bracketed numbers in Markdown code and out of the source controls", () => {
+    const html = renderToStaticMarkup(
+      createElement(CitedAnswer, {
+        message: assistantMessage(
+          "code",
+          { evidence: [citation] },
+          "Single `[1]` and double ``a ` [1]``.\n\n~~~text\n[1]\n~~~",
+        ),
+        threadId: "thread-1",
+      }),
+    );
+
+    expect(html.match(/\[1\]/g)).toHaveLength(3);
+    expect(html).not.toContain('aria-label="Open source 1"');
+    expect(html).not.toContain("cited moment");
+  });
+
   it("numbers adjacent citations by first mention and reuses numbers for repeated chunks", () => {
     const first = { ...citation, n: 6 };
     const second = {
@@ -123,7 +146,7 @@ describe("AnswerText", () => {
     };
     const repeated = { ...first, n: 7 };
     const html = renderToStaticMarkup(
-      createElement(AnswerText, {
+      answerText({
         text: "Volume compounds [6][2]. Again [7].",
         citations: new Map([[6, first], [2, second], [7, repeated]]),
       }),
@@ -136,7 +159,7 @@ describe("AnswerText", () => {
 
   it("collapses consecutive markers for the same chunk", () => {
     const html = renderToStaticMarkup(
-      createElement(AnswerText, {
+      answerText({
         text: "First [1][1], second [1] [1], third [1][2]. Again [2].",
         citations: new Map([[1, citation], [2, { ...citation, n: 2 }]]),
       }),
@@ -147,7 +170,7 @@ describe("AnswerText", () => {
 
   it("keeps repeated markers separated by prose", () => {
     const html = renderToStaticMarkup(
-      createElement(AnswerText, { text: "One [1]. [1]", citations: new Map([[1, citation]]) }),
+      answerText({ text: "One [1]. [1]", citations: new Map([[1, citation]]) }),
     );
 
     expect(html.match(/aria-label="Open source 1"/g)).toHaveLength(2);
@@ -163,9 +186,10 @@ describe("AnswerText", () => {
 
     try {
       await act(() => {
-        root.render(createElement(AnswerText, {
+        root.render(answerText({
           text: "First claim [1].\n\nSecond claim [2",
           citations: new Map([[1, citation]]),
+          streaming: true,
           onCitationClick,
         }));
       });
@@ -176,9 +200,10 @@ describe("AnswerText", () => {
       expect(container.querySelectorAll("button")).toHaveLength(1);
 
       await act(() => {
-        root.render(createElement(AnswerText, {
+        root.render(answerText({
           text: "First claim [1].\n\nSecond claim [2].",
           citations: new Map([[1, citation], [2, second]]),
+          streaming: true,
           onCitationClick,
         }));
       });
@@ -197,7 +222,7 @@ describe("AnswerText", () => {
 
   it("hides an unresolved marker and leaves a partial marker visible", () => {
     const html = renderToStaticMarkup(
-      createElement(AnswerText, {
+      answerText({
         text: "Unsupported [7] marker. Streaming [1",
         citations: new Map([[citation.n, citation]]),
       }),
@@ -208,9 +233,69 @@ describe("AnswerText", () => {
     expect(html).not.toContain("<button");
   });
 
+  it("keeps Markdown structure around chips and skips markers inside autolinks", () => {
+    const second = { ...citation, n: 2, citationId: "chunk-2" };
+    const html = renderToStaticMarkup(
+      answerText({
+        text: "# Pricing [1]\n\n- [ ] Raise it [2]\n\nClaim [1] —www.example.org/a[9]/b and [2].",
+        citations: new Map([[1, citation], [2, second], [9, { ...citation, n: 9 }]]),
+      }),
+    );
+
+    expect(html).toMatch(/<h1[^>]*>Pricing<button/);
+    expect(html).toContain('type="checkbox"');
+    expect(html.match(/aria-label="Open source \d"/g)).toHaveLength(4);
+    expect(html).toContain("a[9]/b");
+  });
+
+  it("renders a finished answer's unclosed backtick literally instead of repairing it", () => {
+    const html = renderToStaticMarkup(
+      createElement(CitedAnswer, {
+        message: assistantMessage("done", { evidence: [citation] }, "Example `[1]"),
+        threadId: "thread-1",
+      }),
+    );
+
+    expect(html).toContain("Example `");
+    expect(html).toContain('aria-label="Open source 1"');
+  });
+
+  it("drops the streaming repair in place when the answer finishes", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const render = (streaming: boolean) =>
+      root.render(answerText({
+        text: "See [1]. Example `[1]",
+        citations: new Map([[1, citation]]),
+        streaming,
+      }));
+
+    try {
+      await act(() => render(true));
+      // While streaming, the unclosed backtick is repaired into code, so its marker isn't a chip.
+      expect(container.textContent).not.toContain("Example `");
+      expect(container.querySelectorAll('[aria-label="Open source 1"]')).toHaveLength(1);
+      const chip = container.querySelector<HTMLButtonElement>('[aria-label="Open source 1"]');
+      if (!chip) throw new Error("Expected a citation chip");
+      chip.focus();
+
+      await act(() => render(false));
+
+      expect(container.textContent).toContain("Example `");
+      expect(container.querySelectorAll('[aria-label="Open source 1"]')).toHaveLength(2);
+      expect(document.activeElement).toBe(chip);
+    } finally {
+      await act(() => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("renders model-supplied link labels as ordinary text", () => {
     const html = renderToStaticMarkup(
-      createElement(AnswerText, {
+      answerText({
         text: "Try [this resource](https://example.com/) for more.",
         citations: new Map(),
       }),
@@ -240,7 +325,7 @@ describe("citedSources", () => {
 
     expect(
       citedSources(
-        "First [2], repeated chunk [3], missing [8], then [1].",
+        parseCitations("First [2], repeated chunk [3], missing [8], then [1].").numbers,
         citations,
       ).map((source) => source.citationId),
     ).toEqual(["chunk-2", "chunk-1"]);
@@ -381,7 +466,7 @@ describe("CitedAnswer", () => {
           { evidence: [citation] },
           "Streaming answer [1]",
         ),
-        showSources: false,
+        streaming: true,
       }),
     );
 

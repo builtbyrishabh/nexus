@@ -18,7 +18,7 @@ describe("validateGolden", () => {
   const ok: GoldenCase = {
     id: "a",
     query: "q?",
-    expectedEvidence: [{ videoId: "abc", startSec: 0 }],
+    expectedEvidence: [{ videoId: "abcdefghijk", startSec: 0 }],
   };
   const refuse: GoldenCase = { id: "r", query: "q?", expectRefusal: true };
 
@@ -43,6 +43,20 @@ describe("validateGolden", () => {
     expect(() =>
       validateGolden([ok, { ...refuse, expectedEvidence: ok.expectedEvidence }]),
     ).toThrow(/cannot expect evidence/);
+  });
+
+  it.each([
+    { moments: [{ videoId: "  ", startSec: 0 }], error: /invalid expected evidence/ },
+    { moments: [{ videoId: " abcdefghijk", startSec: 0 }], error: /invalid expected evidence/ },
+    { moments: [{ videoId: "abcdefghijk", startSec: -1 }], error: /invalid expected evidence/ },
+    { moments: [{ videoId: "abcdefghijk", startSec: NaN }], error: /invalid expected evidence/ },
+    { moments: [{ videoId: "abcdefghijk", startSec: Infinity }], error: /invalid expected evidence/ },
+    {
+      moments: [{ videoId: "abcdefghijk", startSec: 0 }, { videoId: "abcdefghijk", startSec: 0 }],
+      error: /duplicate expected evidence/,
+    },
+  ])("rejects invalid or duplicate evidence moments ($moments)", ({ moments, error }) => {
+    expect(() => validateGolden([{ ...ok, expectedEvidence: moments }, refuse])).toThrow(error);
   });
 
   it("requires at least one refusal case", () => {
