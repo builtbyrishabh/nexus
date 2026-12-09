@@ -69,6 +69,7 @@ export function contentHashOf(transcript: Transcript): string {
 }
 
 type StoredMeta = { externalId: string; title: string; author: string | null };
+type IngestOptions = { creatorHandle?: string; contextualize?: typeof contextualizeChunks };
 
 /** No usable title: blank (older loaders could store one) or the loader's videoId placeholder. */
 function lacksTitle(row: Pick<StoredMeta, "externalId" | "title">): boolean {
@@ -145,7 +146,7 @@ async function repairMetadata(
 export async function ingestSource(
   ref: SourceRef,
   loader: SourceLoader,
-  opts?: { creatorHandle?: string },
+  opts?: IngestOptions,
 ): Promise<Exclude<IngestResult, { status: "failed" }>> {
   const existing = await db.query.source.findFirst({
     where: and(
@@ -181,7 +182,7 @@ export async function ingestSource(
   const contexts =
     built.length === 0
       ? []
-      : await contextualizeChunks(
+      : await (opts?.contextualize ?? contextualizeChunks)(
           { title: contextTitle, text: transcriptText },
           built.map((c) => c.text),
         );
@@ -259,7 +260,7 @@ export async function ingestSource(
 }
 
 /** A video is just a video: accepts a video ID or any YouTube URL, never widens to the channel. */
-export function ingestVideo(input: string, opts?: { creatorHandle?: string }) {
+export function ingestVideo(input: string, opts?: IngestOptions) {
   return ingestSource(
     { kind: "youtube_video", externalId: toVideoId(input) },
     youtubeLoader,

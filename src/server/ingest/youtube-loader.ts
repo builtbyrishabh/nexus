@@ -1,8 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { Innertube, Log } from "youtubei.js";
+import { Innertube, Log, YTNodes } from "youtubei.js";
 import { YoutubeTranscript } from "youtube-transcript";
+import { z } from "zod";
 
 import { env } from "~/env";
 import { parseYouTubeScope } from "~/lib/youtube-url";
@@ -21,6 +22,7 @@ import {
 } from "~/server/ingest/stt";
 import { metaText } from "~/server/ingest/meta-text";
 import { fetchSupadataCaptions, fetchSupadataMeta } from "~/server/ingest/supadata";
+import { fetchYouTube, isYouTubeThrottled } from "~/server/ingest/youtube-throttling";
 
 type TranscriptEntry = { text: string; offset: number; duration: number };
 
@@ -145,32 +147,56 @@ async function innertubeMeta(videoId: string): Promise<VideoMeta | undefined> {
   }
 }
 
+function playabilityError(videoId: string, info: Awaited<ReturnType<Innertube["getBasicInfo"]>>) {
+  const playability = info.playability_status;
+  if (playability?.status !== "OK") {
+    return new Error(
+      `${videoId}: YouTube player returned ${playability?.status ?? "UNKNOWN"}${playability?.reason ? ` (${playability.reason})` : ""}`,
+    );
+  }
+}
+
 /** Only a playable video with no caption tracks may use paid speech-to-text. */
 async function fetchCaptions(videoId: string): Promise<Segment[] | undefined> {
   if (env.SUPADATA_API_KEY) {
     return fetchSupadataCaptions(videoId, env.SUPADATA_API_KEY);
   }
   const info = await (await getInnertube()).getBasicInfo(videoId, { client: AUDIO_CLIENT });
-  const playability = info.playability_status;
-  if (playability?.status !== "OK") {
-    throw new Error(
-      `${videoId}: YouTube player returned ${playability?.status ?? "UNKNOWN"}${playability?.reason ? ` (${playability.reason})` : ""}`,
-    );
-  }
+  const playerError = playabilityError(videoId, info);
+  if (playerError) throw playerError;
   const tracks = info.captions?.caption_tracks;
   if (!tracks?.length) return undefined;
 
   let httpFailure: string | undefined;
+  const stopOnThrottle = new AbortController();
+  const playerResponse = z.object({ playabilityStatus: z.object({ reason: z.string() }) });
   const transcriptFetch: typeof fetch = async (input, init) => {
-    const response = await fetch(input, init);
-    if (!response.ok) httpFailure = `HTTP ${response.status} at ${new URL(String(input)).pathname}`;
-    return response;
+    // The caption library catches failed player requests and tries another endpoint.
+    stopOnThrottle.signal.throwIfAborted();
+    try {
+      const response = await fetchYouTube(input, init);
+      const path = new URL(String(input)).pathname;
+      if (!response.ok) httpFailure = `HTTP ${response.status} at ${path}`;
+      if (path.endsWith("/player")) {
+        const body = playerResponse.safeParse(await response.clone().json().catch(() => undefined));
+        if (body.success) {
+          const error = new Error(body.data.playabilityStatus.reason);
+          if (isYouTubeThrottled(error)) throw error;
+        }
+      }
+      return response;
+    } catch (error) {
+      if (isYouTubeThrottled(error)) stopOnThrottle.abort(error);
+      throw error;
+    }
   };
   let entries: TranscriptEntry[];
   try {
     // The library performs its own player lookup, so let it select from that lookup.
     entries = await YoutubeTranscript.fetchTranscript(videoId, { fetch: transcriptFetch });
   } catch (error) {
+    stopOnThrottle.signal.throwIfAborted();
+    if (isYouTubeThrottled(error)) throw error;
     if (httpFailure) throw new Error(`${videoId}: caption retrieval returned ${httpFailure}`, { cause: error });
     throw error;
   }
@@ -228,7 +254,7 @@ function getInnertube(): Promise<Innertube> {
         fetch: (input, init) => {
           const signals = [init?.signal, ready ? undefined : startup.signal, metadataSignal.getStore()];
           const active = signals.filter((s): s is AbortSignal => s instanceof AbortSignal);
-          return fetch(input, active.length ? { ...init, signal: AbortSignal.any(active) } : init);
+          return fetchYouTube(input, active.length ? { ...init, signal: AbortSignal.any(active) } : init);
         },
       }),
       INNERTUBE_SESSION_TIMEOUT_MS,
@@ -307,7 +333,7 @@ export function creatorHandleOf(
 
 async function* discoverVideos(
   channel: Pick<YouTubeChannel, "getVideos">,
-  limit?: number,
+  { limit, paced = false }: { limit?: number; paced?: boolean } = {},
 ): AsyncGenerator<SourceRef> {
   let feed = await channel.getVideos();
   let yielded = 0;
@@ -317,13 +343,72 @@ async function* discoverVideos(
       // Current layouts use `content_id`; older ones use `video_id`.
       const videoId = videoIdOf(item);
       if (!videoId) continue;
-      if (limit !== undefined && yielded >= limit) return;
+      if (paced && yielded > 0) await pauseForYouTube();
       yielded++;
       yield { kind: "youtube_video", externalId: videoId };
+      if (yielded === limit) return;
     }
     if (!feed.has_continuation) return;
+    if (paced) await pauseForYouTube();
     feed = await feed.getContinuation();
   }
+}
+
+// Spread out dated discovery's video lookups and continuation requests by 3–8 seconds.
+const pauseForYouTube = () => delay(3000 + Math.random() * 5000);
+
+type Publication = { title: string; author?: string; publishedOn: string; durationSec: number };
+type DatedUpload = SourceRef & { publication: Publication };
+
+export async function* uploadsSince(
+  refs: AsyncIterable<SourceRef>,
+  { since, limit, loadUpload }: {
+    since: string;
+    limit?: number;
+    loadUpload: (ref: SourceRef) => Promise<DatedUpload | undefined>;
+  },
+): AsyncGenerator<DatedUpload> {
+  let yielded = 0;
+  for await (const ref of refs) {
+    const upload = await loadUpload(ref);
+    if (!upload) continue; // YouTube lists some broadcasts alongside regular videos.
+    if (upload.publication.publishedOn < since) return;
+    yield upload;
+    if (++yielded === limit) return;
+  }
+}
+
+async function loadDatedUpload(ref: SourceRef): Promise<DatedUpload | undefined> {
+  const yt = await getInnertube();
+  const signal = AbortSignal.timeout(INNERTUBE_META_TIMEOUT_MS);
+  const info = await metadataSignal.run(signal, () => yt.getBasicInfo(ref.externalId));
+  const { title, author, duration, is_live_content, is_upcoming } = info.basic_info;
+  if (is_live_content || is_upcoming) return undefined;
+  const playerError = playabilityError(ref.externalId, info);
+  if (isYouTubeThrottled(playerError)) throw playerError;
+
+  const microformat = info.page[0].microformat;
+  // Keep YouTube's calendar date even when its timestamp includes a time zone.
+  const date = microformat?.is(YTNodes.PlayerMicroformat)
+    ? microformat.publish_date?.slice(0, 10)
+    : undefined;
+  const publishedOn = z.iso.date().safeParse(date);
+  if (!publishedOn.success || !title || !duration) {
+    throw new Error(`${ref.externalId}: YouTube did not provide a publish date, title, and duration`);
+  }
+  return {
+    ...ref,
+    publication: { title, author: metaText(author), publishedOn: publishedOn.data, durationSec: duration },
+  };
+}
+
+/** Dated discovery reads the same Videos tab as ordinary channel ingest. */
+export async function* discoverDatedYoutubeUploads(
+  scope: ChannelScope,
+  opts: { since: string; limit?: number },
+): AsyncGenerator<DatedUpload> {
+  const { channel } = await loadChannel(scope);
+  yield* uploadsSince(discoverVideos(channel, { paced: true }), { ...opts, loadUpload: loadDatedUpload });
 }
 
 async function loadChannel(
@@ -342,7 +427,7 @@ export async function discoverYoutubeChannel(
   const { channel, channelId } = await loadChannel(scope);
 
   const refs: SourceRef[] = [];
-  for await (const ref of discoverVideos(channel, limit)) refs.push(ref);
+  for await (const ref of discoverVideos(channel, { limit })) refs.push(ref);
 
   return {
     channelId,
@@ -357,9 +442,13 @@ export async function discoverYoutubeChannel(
 
 /** SourceLoader for YouTube: discovery via Innertube, captions via Supadata when configured. */
 export const youtubeLoader: SourceLoader = {
-  async *discover(scope, { limit } = {}) {
+  async *discover(scope, { limit, since } = {}) {
+    if (since !== undefined) {
+      yield* discoverDatedYoutubeUploads(scope, { since, limit });
+      return;
+    }
     const { channel } = await loadChannel(scope);
-    yield* discoverVideos(channel, limit);
+    yield* discoverVideos(channel, { limit });
   },
 
   async loadTranscript(ref): Promise<Transcript> {
@@ -373,9 +462,20 @@ export const youtubeLoader: SourceLoader = {
   },
 
   /** The videoId stands in as the title only when every lookup fails (see `hasPlaceholderMeta`). */
-  async loadMeta(ref): Promise<SourceMeta> {
+  async loadMeta(ref: SourceRef & { publication?: Publication }): Promise<SourceMeta> {
     const videoId = toVideoId(ref.externalId);
     const url = `https://www.youtube.com/watch?v=${videoId}`;
+    const publication = ref.publication;
+    if (publication) {
+      return {
+        kind: "youtube_video",
+        externalId: videoId,
+        url,
+        title: publication.title,
+        author: publication.author,
+        publishedAt: new Date(publication.publishedOn),
+      };
+    }
     const meta = await fetchMeta(videoId, url);
     return {
       kind: "youtube_video",

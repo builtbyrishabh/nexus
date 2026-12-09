@@ -11,24 +11,36 @@ type Ingest = (ref: SourceRef, loader: SourceLoader) => Promise<IngestResult>;
 
 /**
  * Fan `discover()` out over `ingestSource()` with per-video isolation: one video's failure
- * is recorded, never fatal to the run. Outcomes come back in discovery order regardless of
- * completion order. No retries — the gates make re-running the retry.
+ * is recorded unless the caller needs to stop.
+ * Outcomes come back in discovery order. The gates make re-running the retry.
  */
 export async function ingestChannel(
   scope: ChannelScope,
-  opts: { limit?: number; loader: SourceLoader; ingest: Ingest },
+  opts: {
+    limit?: number;
+    since?: string;
+    loader: SourceLoader;
+    ingest: Ingest;
+    onResult?: (outcome: IngestResult) => void;
+    shouldStop?: (error: unknown) => boolean;
+  },
 ): Promise<IngestResult[]> {
-  const { limit, loader, ingest } = opts;
+  const { limit, since, loader, ingest, onResult, shouldStop } = opts;
   return pMap(
-    loader.discover(scope, { limit }),
+    loader.discover(scope, { limit, since }),
     async (ref): Promise<IngestResult> => {
+      let outcome: IngestResult;
       try {
-        return await ingest(ref, loader);
+        outcome = await ingest(ref, loader);
       } catch (error) {
-        return { status: "failed", ref, error };
+        outcome = { status: "failed", ref, error };
       }
+      onResult?.(outcome);
+      if (outcome.status === "failed" && shouldStop?.(outcome.error)) throw outcome.error;
+      return outcome;
     },
-    { concurrency: env.SUPADATA_API_KEY ? 1 : IN_FLIGHT },
+    // Dated discovery and caption requests share one YouTube IP budget.
+    { concurrency: since || env.SUPADATA_API_KEY ? 1 : IN_FLIGHT },
   );
 }
 

@@ -2,14 +2,20 @@ import "./_env";
 
 import { parseArgs } from "node:util";
 
+import { z } from "zod";
+
 import { ingestChannel, summarize } from "~/server/ingest/channel";
 import { ingestSource, ingestVideo } from "~/server/ingest/pipeline";
 import type { IngestResult } from "~/server/ingest/pipeline";
-import { youtubeLoader } from "~/server/ingest/youtube-loader";
+import { discoverDatedYoutubeUploads, youtubeLoader } from "~/server/ingest/youtube-loader";
+import { isYouTubeThrottled } from "~/server/ingest/youtube-throttling";
+
+import { ContextUsageLimitError, localContextualizer } from "./ingest-context";
 
 const USAGE = `Usage:
-  pnpm ingest <videoId | video URL> [--creator <handle>]           one video
-  pnpm ingest --channel <scope> [--limit N] [--creator <handle>]   every upload of a channel
+  pnpm ingest <videoId | video URL> [--creator <handle>] [--context codex|claude]
+  pnpm ingest --channel <scope> [--limit N] [--since YYYY-MM-DD] [--creator <handle>] [--context codex|claude]
+  pnpm ingest --channel <scope> --since YYYY-MM-DD --discover-only
     <scope>   = @handle | UC id | channel URL | video id/URL (resolves to its owner)
     <handle>  = creator slug tagged on each source for Panel scoping (see CREATORS)`;
 
@@ -31,13 +37,29 @@ async function main() {
       channel: { type: "string" },
       limit: { type: "string" },
       creator: { type: "string" },
+      since: { type: "string" },
+      context: { type: "string" },
+      "discover-only": { type: "boolean" },
     },
     allowPositionals: true,
   });
 
   // The tag IS the creator: the roster is derived from tagged sources, so any handle is valid and
   // ingesting under it is what adds that creator to the collection + Panel.
-  const creatorHandle = values.creator;
+  const context = z.enum(["codex", "claude"]).optional().safeParse(values.context);
+  if (!context.success) throw new Error("--context must be codex or claude");
+  const opts = {
+    creatorHandle: values.creator,
+    contextualize: context.data ? localContextualizer(context.data) : undefined,
+  };
+  const date = z.iso.date().optional().safeParse(values.since);
+  if (!date.success) throw new Error("--since must be a date in YYYY-MM-DD format");
+  const since = date.data;
+  const discoverOnly = values["discover-only"];
+  if (!values.channel && since) throw new Error("--since requires --channel");
+  if (discoverOnly && (!values.channel || !since)) {
+    throw new Error("--discover-only requires --channel and --since");
+  }
 
   let outcomes: IngestResult[];
 
@@ -46,21 +68,39 @@ async function main() {
     if (limit !== undefined && !(Number.isInteger(limit) && limit > 0)) {
       throw new Error(`--limit must be a positive integer, got ${values.limit}`);
     }
-    const tag = creatorHandle ? ` as ${creatorHandle}` : "";
+    if (discoverOnly && since) {
+      console.log(`# ${values.channel} regular uploads since ${since}\n`);
+      console.log("| Video ID | Title | Publish date | Duration (s) |");
+      console.log("| --- | --- | --- | ---: |");
+      let count = 0;
+      for await (const upload of discoverDatedYoutubeUploads(values.channel, { since, limit })) {
+        const { title, publishedOn, durationSec } = upload.publication;
+        const escapedTitle = title.replaceAll("|", "\\|").replace(/\s+/g, " ");
+        console.log(`| ${upload.externalId} | ${escapedTitle} | ${publishedOn} | ${durationSec} |`);
+        count++;
+      }
+      console.log(`\nDiscovered **${count}** regular uploads.`);
+      return;
+    }
+    const tag = opts.creatorHandle ? ` as ${opts.creatorHandle}` : "";
     console.log(`Discovering uploads for ${values.channel}${limit ? ` (limit ${limit})` : ""}${tag}…`);
     outcomes = await ingestChannel(values.channel, {
       limit,
+      since,
       loader: youtubeLoader,
-      ingest: (ref, loader) => ingestSource(ref, loader, { creatorHandle }),
+      ingest: (ref, loader) => ingestSource(ref, loader, opts),
+      onResult: since ? (outcome) => console.log(describe(outcome)) : undefined,
+      shouldStop: (error) => (since !== undefined && isYouTubeThrottled(error))
+        || error instanceof ContextUsageLimitError,
     });
   } else if (positionals[0]) {
     console.log(`Ingesting video ${positionals[0]}…`);
-    outcomes = [await ingestVideo(positionals[0], { creatorHandle })];
+    outcomes = [await ingestVideo(positionals[0], opts)];
   } else {
     throw new Error(USAGE);
   }
 
-  for (const o of outcomes) console.log(describe(o));
+  if (!since) for (const o of outcomes) console.log(describe(o));
 
   const s = summarize(outcomes);
   console.log(`\n${s.ingested} ingested · ${s.skipped} skipped · ${s.failed} failed`);
@@ -68,6 +108,7 @@ async function main() {
 }
 
 main().catch((err) => {
+  if (isYouTubeThrottled(err)) console.error("YouTube throttled the run. Stop and cool down before retrying.");
   console.error(err instanceof Error ? err.message : err);
-  process.exit(1);
+  process.exit(isYouTubeThrottled(err) ? 75 : err instanceof ContextUsageLimitError ? 76 : 1);
 });

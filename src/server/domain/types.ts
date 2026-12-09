@@ -61,7 +61,7 @@ export type Transcript = SourceProvenance & {
  */
 export interface SourceLoader {
   /** Every upload the scope belongs to, newest first, streamed page by page. */
-  discover(scope: ChannelScope, opts?: { limit?: number }): AsyncIterable<SourceRef>;
+  discover(scope: ChannelScope, opts?: { limit?: number; since?: string }): AsyncIterable<SourceRef>;
   loadTranscript(ref: SourceRef): Promise<Transcript>;
   loadMeta(ref: SourceRef): Promise<SourceMeta>;
 }

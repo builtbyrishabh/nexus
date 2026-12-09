@@ -4,12 +4,42 @@ import {
 } from "youtube-transcript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { SourceRef } from "~/server/domain/types";
 import {
   creatorHandleOf,
   toSeconds,
   toVideoId,
+  uploadsSince,
   youtubeLoader,
 } from "~/server/ingest/youtube-loader";
+
+it("keeps regular uploads on the cutoff and stops discovery at the first older upload", async () => {
+  const dates = {
+    newest: "2025-06-12",
+    boundary: "2025-06-10",
+    older: "2025-06-09",
+  };
+  const nextPage = vi.fn();
+  async function* refs(): AsyncGenerator<SourceRef> {
+    for (const externalId of ["newest", "broadcast", "boundary", "older"]) {
+      yield { kind: "youtube_video", externalId };
+    }
+    nextPage();
+  }
+  const results = [];
+  for await (const upload of uploadsSince(refs(), {
+    since: "2025-06-10",
+    async loadUpload(ref) {
+      const publishedOn = Object.entries(dates).find(([id]) => id === ref.externalId)?.[1];
+      if (publishedOn) {
+        return { ...ref, publication: { title: ref.externalId, publishedOn, durationSec: 300 } };
+      }
+    },
+  })) results.push(upload.externalId);
+
+  expect(results).toEqual(["newest", "boundary"]);
+  expect(nextPage).not.toHaveBeenCalled();
+});
 
 describe("toVideoId — one identity for URL or ID", () => {
   it("passes a bare 11-char video ID through", () => {

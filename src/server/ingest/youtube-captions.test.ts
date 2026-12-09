@@ -20,6 +20,20 @@ afterEach(() => {
 });
 
 describe("YouTube captions in channel imports", () => {
+  it("stops after a 429 on the caption player's first request", async () => {
+    mocks.getBasicInfo.mockResolvedValue({
+      playability_status: { status: "OK" },
+      captions: { caption_tracks: [{ language_code: "en" }] },
+    });
+    const fetchSpy = vi.fn().mockResolvedValue(new Response("", { status: 429 }));
+    vi.stubGlobal("fetch", fetchSpy);
+
+    await expect(
+      youtubeLoader.loadTranscript({ kind: "youtube_video", externalId: "5e37ZT3SQbk" }),
+    ).rejects.toThrow("YouTube HTTP 429");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
   it("reports YouTube bot protection instead of claiming captions are absent", async () => {
     mocks.env.TRANSCRIBE_FALLBACK = true;
     mocks.getBasicInfo.mockResolvedValue({
