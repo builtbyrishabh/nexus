@@ -8,6 +8,7 @@ import { batchContextPrompt, parseBatchContexts } from "~/server/ingest/contextu
 import type { ContextDocument } from "~/server/ingest/contextualize";
 
 const exec = promisify(execFile);
+const CONTEXT_BATCH_SIZE = 125;
 export type ContextRunner = "codex" | "claude";
 
 export class ContextUsageLimitError extends Error {}
@@ -60,21 +61,27 @@ async function runContextPrompt(runner: ContextRunner, prompt: string): Promise<
   }
 }
 
-// Batch the transcript once per video when using the local subscription CLIs.
-export function localContextualizer(runner: ContextRunner) {
+// Keep subscription CLI responses small while giving each batch the full transcript.
+export function localContextualizer(runner: ContextRunner, runPrompt = runContextPrompt) {
   return async (doc: ContextDocument, chunks: string[]): Promise<string[]> => {
-    const prompt = batchContextPrompt(doc, chunks);
-    for (let attempt = 0; ; attempt++) {
-      const output = await runContextPrompt(runner, attempt === 0
-        ? prompt
-        : `${prompt}\nThe previous response did not match the required JSON format. Check that the array has exactly ${chunks.length} strings.`);
-      try {
-        return parseBatchContexts(output, chunks.length);
-      } catch {
-        if (attempt > 0) {
-          throw new Error(`${runner} returned invalid JSON for ${chunks.length} context blurbs twice`);
+    const contexts: string[] = [];
+    for (let start = 0; start < chunks.length; start += CONTEXT_BATCH_SIZE) {
+      const batch = chunks.slice(start, start + CONTEXT_BATCH_SIZE);
+      const prompt = batchContextPrompt(doc, batch);
+      for (let attempt = 0; ; attempt++) {
+        const output = await runPrompt(runner, attempt === 0
+          ? prompt
+          : `${prompt}\nThe previous response did not match the required JSON format. Check that the array has exactly ${batch.length} strings.`);
+        try {
+          contexts.push(...parseBatchContexts(output, batch.length));
+          break;
+        } catch {
+          if (attempt > 0) {
+            throw new Error(`${runner} returned invalid JSON for ${batch.length} context blurbs twice`);
+          }
         }
       }
     }
+    return contexts;
   };
 }

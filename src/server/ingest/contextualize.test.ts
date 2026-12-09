@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { batchContextPrompt, contextPrompt, parseBatchContexts } from "~/server/ingest/contextualize";
+
+import { localContextualizer } from "../../../scripts/ingest-context";
 
 describe("contextPrompt", () => {
   it("puts the title inside the document so title-only framing reaches the blurb", () => {
@@ -17,6 +19,23 @@ describe("contextPrompt", () => {
 });
 
 describe("batched contexts", () => {
+  it("keeps batches in chunk order and retries only the batch with the wrong count", async () => {
+    const doc = { title: "The Sales Funnel", text: "Full transcript goes here." };
+    const chunks = Array.from({ length: 127 }, (_, index) => `Chunk ${index + 1}`);
+    const blurbs = chunks.map((chunk) => `Blurb for ${chunk}`);
+    const runPrompt = vi.fn()
+      .mockResolvedValueOnce(JSON.stringify(blurbs.slice(0, 125)))
+      .mockResolvedValueOnce(JSON.stringify(blurbs.slice(126)))
+      .mockResolvedValueOnce(JSON.stringify(blurbs.slice(125)));
+
+    await expect(localContextualizer("codex", runPrompt)(doc, chunks)).resolves.toEqual(blurbs);
+    const finalPrompt = batchContextPrompt(doc, chunks.slice(125));
+    expect(runPrompt).toHaveBeenCalledTimes(3);
+    expect(runPrompt).toHaveBeenNthCalledWith(1, "codex", batchContextPrompt(doc, chunks.slice(0, 125)));
+    expect(runPrompt).toHaveBeenNthCalledWith(2, "codex", finalPrompt);
+    expect(runPrompt).toHaveBeenNthCalledWith(3, "codex", expect.stringContaining(`${finalPrompt}\nThe previous response`));
+  });
+
   it("asks for one ordered blurb per numbered chunk using the title and full transcript", () => {
     const prompt = batchContextPrompt(
       { title: "The Sales Funnel", text: "Full transcript goes here." },
