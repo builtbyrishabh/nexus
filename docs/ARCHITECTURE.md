@@ -41,10 +41,10 @@ The route does not recall history, assemble model messages, control tool phases,
 
 ## Retrieval
 
-The search tool accepts one input:
+The search tool accepts:
 
 ```ts
-{ query: string }
+{ query: string; creatorHandle?: string }
 ```
 
 Retrieval filters candidates to the user's library and the public creator catalog, with an optional

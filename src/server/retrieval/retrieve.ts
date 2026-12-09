@@ -19,10 +19,6 @@ import { rrfFuse } from "~/server/retrieval/rrf";
 const CANDIDATE_K = 20;
 const RRF_K = 60;
 const NEIGHBOR_RADIUS = 1;
-// Continue HNSW past inaccessible chunks while preserving the distance order used by RRF.
-const HNSW_ITERATIVE_SCAN = "strict_order";
-// A wider initial search recovered exact top-20 neighbors missed at the default breadth of 40.
-const HNSW_EF_SEARCH = 100;
 
 type HydratedRow = {
   chunk_id: string;
@@ -51,11 +47,13 @@ async function denseSearch(
   creatorHandle?: string,
 ): Promise<string[]> {
   return db.transaction(async (tx) => {
-    // Transaction-local settings stay on this connection and reset under PgBouncer pooling.
+    // Keep scanning HNSW past inaccessible chunks, in exact distance order (RRF is rank-based);
+    // ef_search 100 recovered top-20 neighbours the default 40 missed. `true` makes both settings
+    // transaction-local, so they never leak to other pooled clients.
     await tx.execute(sql`
       SELECT
-        set_config('hnsw.iterative_scan', ${HNSW_ITERATIVE_SCAN}, true),
-        set_config('hnsw.ef_search', ${String(HNSW_EF_SEARCH)}, true)
+        set_config('hnsw.iterative_scan', 'strict_order', true),
+        set_config('hnsw.ef_search', '100', true)
     `);
     const rows = await tx.execute<{ id: string }>(sql`
       SELECT c.id AS id

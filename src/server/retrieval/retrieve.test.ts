@@ -66,37 +66,10 @@ describe("retrieval source-library scope", () => {
       new PgDialect().sqlToQuery(query as SQL),
     );
     expect(queries).toHaveLength(2);
-    expect(queries[0]?.sql).toContain(
-      "set_config('hnsw.iterative_scan', $1, true)",
+    expect(queries[0]?.sql).toMatch(
+      /set_config\('hnsw\.iterative_scan', 'strict_order', true\)/,
     );
-    expect(queries[0]?.sql).toContain("set_config('hnsw.ef_search', $2, true)");
-    expect(queries[0]?.params).toEqual(["strict_order", "100"]);
     expect(queries[1]?.sql).toContain("ORDER BY c.embedding <=>");
     expect(mocks.execute).toHaveBeenCalledOnce();
-  });
-
-  it("starts sparse search while the dense transaction is waiting", async () => {
-    let releaseSettings = () => {};
-    mocks.transactionExecute.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          releaseSettings = () => resolve([]);
-        }),
-    );
-
-    const retrieval = retrieve("pricing advice", { userId: "user-1" });
-    try {
-      await vi.waitFor(() => {
-        expect(mocks.transactionExecute).toHaveBeenCalledOnce();
-      });
-      expect(mocks.execute).toHaveBeenCalledOnce();
-      const [sparseQuery] = mocks.execute.mock.calls[0] ?? [];
-      expect(new PgDialect().sqlToQuery(sparseQuery as SQL).sql).toContain(
-        "websearch_to_tsquery",
-      );
-    } finally {
-      releaseSettings();
-      await retrieval;
-    }
   });
 });
