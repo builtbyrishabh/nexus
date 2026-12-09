@@ -61,10 +61,13 @@ export function ChatConversation({
   threadId,
   initialMessages,
   seed,
+  onSeedSent,
 }: {
   threadId: string;
   initialMessages: UIMessage[];
   seed?: string | null;
+  /** Lets the owner drop the seed so a remount of this thread never sends it again. */
+  onSeedSent?: () => void;
 }) {
   const utils = api.useUtils();
   const hadHistoryRef = useRef(initialMessages.length > 0);
@@ -106,6 +109,7 @@ export function ChatConversation({
   useEffect(() => {
     if (sentSeedRef.current || !seed || initialMessages.length > 0) return;
     sentSeedRef.current = true;
+    onSeedSent?.();
     void sendMessage({ text: seed });
     // The seed belongs to this mounted thread and must be sent once.
     // eslint-disable-next-line react-hooks/exhaustive-deps

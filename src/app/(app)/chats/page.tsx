@@ -125,6 +125,7 @@ function ChatsHarness() {
       threadId={activeId}
       initialMessages={messagesQuery.data ?? []}
       seed={seedForActive}
+      onSeedSent={() => setCommittedSeed(null)}
     />
   );
 }
