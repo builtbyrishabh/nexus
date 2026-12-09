@@ -7,6 +7,10 @@ import { withWorkflow } from "workflow/next";
 
 /** @type {import("next").NextConfig} */
 const config = {
+  // Signed-out visitors use the chat as guests (the public demo), so everyone starts there.
+  async redirects() {
+    return [{ source: "/", destination: "/chats", permanent: false }];
+  },
   async headers() {
     return [
       {

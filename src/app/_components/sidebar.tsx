@@ -240,7 +240,8 @@ export function Sidebar() {
           {/* Guests are using the public demo; signing in adds their own channels. */}
           <Show when="signed-out">
             <SidebarMenuItem>
-              <SignInButton>
+              {/* Land on a fresh chat: the guest's open thread isn't the new account's. */}
+              <SignInButton forceRedirectUrl="/chats" signUpForceRedirectUrl="/chats">
                 <SidebarMenuButton tooltip="Sign in to add your own channels">
                   <LogIn />
                   <span>Sign in to add your channels</span>

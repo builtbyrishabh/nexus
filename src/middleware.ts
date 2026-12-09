@@ -16,7 +16,17 @@ const toolbar = process.env.VERCEL_ENV === "preview"
 // Server code reads it through `getViewer`, and procedures decide what guests may do.
 export default clerkMiddleware(
   async (auth, req) => {
-    if (req.cookies.has(GUEST_COOKIE) || (await auth()).userId) return;
+    if ((await auth()).userId) {
+      // Signing in ends the guest identity, so a signed-in user's API call with an expired session
+      // token fails with a 401 instead of silently becoming a guest.
+      if (!req.cookies.has(GUEST_COOKIE)) return;
+      const res = NextResponse.next();
+      res.cookies.delete(GUEST_COOKIE);
+      return res;
+    }
+    // Only page loads and navigations mint an ID, never API calls.
+    const isPageLoad = req.method === "GET" && !req.nextUrl.pathname.startsWith("/api/");
+    if (req.cookies.has(GUEST_COOKIE) || !isPageLoad) return;
     const res = NextResponse.next();
     res.cookies.set(GUEST_COOKIE, crypto.randomUUID(), {
       httpOnly: true,
