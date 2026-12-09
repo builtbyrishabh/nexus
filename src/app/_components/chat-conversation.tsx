@@ -30,7 +30,11 @@ import {
   MessageActions,
   MessageContent,
 } from "~/components/ai-elements/message";
-import { CHAT_LENGTH_ERROR, CHAT_QUOTA_ERROR } from "~/lib/chat-limits";
+import {
+  CHAT_LENGTH_ERROR,
+  CHAT_QUOTA_ERROR,
+  GUEST_QUOTA_ERROR,
+} from "~/lib/chat-limits";
 import { stripCitations } from "~/server/domain/citations";
 import { api } from "~/trpc/react";
 
@@ -103,7 +107,7 @@ export function ChatConversation({
 
   const sentSeedRef = useRef(false);
   const knownError = error
-    ? [CHAT_QUOTA_ERROR, CHAT_LENGTH_ERROR].find((message) =>
+    ? [GUEST_QUOTA_ERROR, CHAT_QUOTA_ERROR, CHAT_LENGTH_ERROR].find((message) =>
         error.message.includes(message),
       )
     : undefined;

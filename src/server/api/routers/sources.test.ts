@@ -17,8 +17,10 @@ vi.mock("~/server/imports/channel-import", () => ({
 
 import { sourcesRouter } from "~/server/api/routers/sources";
 
+const viewer = (userId: string | null) =>
+  userId ? { id: userId, isGuest: userId.startsWith("guest_") } : null;
 const caller = (userId: string | null) =>
-  sourcesRouter.createCaller({ db, userId, headers: new Headers() });
+  sourcesRouter.createCaller({ db, viewer: viewer(userId), headers: new Headers() });
 
 describe("sources router ownership boundary", () => {
   beforeEach(() => vi.clearAllMocks());

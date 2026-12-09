@@ -1,4 +1,7 @@
-import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+import { clerkMiddleware } from "@clerk/nextjs/server";
+import { NextResponse } from "next/server";
+
+import { GUEST_COOKIE } from "~/lib/guest";
 
 const posthogHost = process.env.NEXT_PUBLIC_POSTHOG_KEY
   ? new URL(process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com")
@@ -8,16 +11,21 @@ const toolbar = process.env.VERCEL_ENV === "preview"
   ? ["https://vercel.live"]
   : [];
 
-// Everything is behind auth except the landing redirect and Clerk's own sign-in/up routes.
-const isPublicRoute = createRouteMatcher([
-  "/",
-  "/sign-in(.*)",
-  "/sign-up(.*)",
-]);
-
+// No page is behind auth: signed-out visitors use the app as guests (the public demo). Give each
+// guest browser a stable ID on its first page load, before its chat and tRPC calls need one.
+// Server code reads it through `getViewer`, and procedures decide what guests may do.
 export default clerkMiddleware(
   async (auth, req) => {
-    if (!isPublicRoute(req)) await auth.protect();
+    if (req.cookies.has(GUEST_COOKIE) || (await auth()).userId) return;
+    const res = NextResponse.next();
+    res.cookies.set(GUEST_COOKIE, crypto.randomUUID(), {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 60 * 60 * 24 * 365,
+    });
+    return res;
   },
   {
     contentSecurityPolicy: {

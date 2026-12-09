@@ -3,7 +3,7 @@ import { RequestContext } from "@mastra/core/request-context";
 import { TRPCError } from "@trpc/server";
 
 const mocks = vi.hoisted(() => ({
-  auth: vi.fn(),
+  getViewer: vi.fn(),
   captureEvent: vi.fn(),
   captureException: vi.fn(),
   assertThreadOwner: vi.fn(),
@@ -14,12 +14,12 @@ const mocks = vi.hoisted(() => ({
   mastra: { id: "mastra" },
   createThread: vi.fn(),
   saveMessages: vi.fn(),
-  consumeDailyQuota: vi.fn(),
+  consumeChatQuota: vi.fn(),
 }));
 
 vi.mock("next/server", () => ({ after: vi.fn() }));
 vi.mock("~/server/telemetry", () => ({ captureEvent: mocks.captureEvent, captureException: mocks.captureException }));
-vi.mock("@clerk/nextjs/server", () => ({ auth: mocks.auth }));
+vi.mock("~/server/viewer", () => ({ getViewer: mocks.getViewer }));
 vi.mock("@mastra/ai-sdk", () => ({ handleChatStream: mocks.handleChatStream }));
 vi.mock("ai", async (importOriginal) => {
   const actual = await importOriginal<typeof import("ai")>();
@@ -43,10 +43,11 @@ vi.mock("~/server/domain/source-library", () => ({
   loadSourceLibrary: mocks.loadSourceLibrary,
 }));
 vi.mock("~/server/usage-quota", () => ({
-  consumeDailyQuota: mocks.consumeDailyQuota,
+  consumeChatQuota: mocks.consumeChatQuota,
 }));
 
 const { POST } = await import("~/app/api/chat/route");
+const { GUEST_QUOTA_ERROR } = await import("~/lib/chat-limits");
 
 const threadId = "550e8400-e29b-41d4-a716-446655440000";
 const message = {
@@ -66,7 +67,7 @@ function request() {
 describe("POST /api/chat", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.auth.mockResolvedValue({ userId: "user-1" });
+    mocks.getViewer.mockResolvedValue({ id: "user-1", isGuest: false });
     mocks.assertThreadOwner.mockResolvedValue(null);
     mocks.loadSourceLibrary.mockResolvedValue({
       hasSources: true,
@@ -75,7 +76,7 @@ describe("POST /api/chat", () => {
       ],
     });
     mocks.handleChatStream.mockResolvedValue(mocks.stream);
-    mocks.consumeDailyQuota.mockResolvedValue(true);
+    mocks.consumeChatQuota.mockResolvedValue(true);
   });
 
   it("saves the question before streaming with the same scoped message ID", async () => {
@@ -134,7 +135,7 @@ describe("POST /api/chat", () => {
   });
 
   it("rejects unauthenticated requests before invoking the agent", async () => {
-    mocks.auth.mockResolvedValue({ userId: null });
+    mocks.getViewer.mockResolvedValue(null);
 
     const response = await POST(request());
 
@@ -152,19 +153,31 @@ describe("POST /api/chat", () => {
     const response = await POST(request());
 
     expect(response.status).toBe(404);
-    expect(mocks.consumeDailyQuota).not.toHaveBeenCalled();
+    expect(mocks.consumeChatQuota).not.toHaveBeenCalled();
     expect(mocks.handleChatStream).not.toHaveBeenCalled();
   });
 
   it("returns 429 without saving or starting the stream when the daily quota is exhausted", async () => {
-    mocks.consumeDailyQuota.mockResolvedValue(false);
+    mocks.consumeChatQuota.mockResolvedValue(false);
 
     const response = await POST(request());
 
     expect(response.status).toBe(429);
-    expect(mocks.consumeDailyQuota).toHaveBeenCalledWith("user-1", "chat");
+    expect(mocks.consumeChatQuota).toHaveBeenCalledWith({ id: "user-1", isGuest: false });
     expect(mocks.createThread).not.toHaveBeenCalled();
     expect(mocks.saveMessages).not.toHaveBeenCalled();
+    expect(mocks.handleChatStream).not.toHaveBeenCalled();
+  });
+
+  it("lets a guest chat in their own threads and caps them with the demo limit", async () => {
+    mocks.getViewer.mockResolvedValue({ id: "guest_abc", isGuest: true });
+    mocks.consumeChatQuota.mockResolvedValue(false);
+
+    const response = await POST(request());
+
+    expect(response.status).toBe(429);
+    expect(await response.text()).toBe(GUEST_QUOTA_ERROR);
+    expect(mocks.assertThreadOwner).toHaveBeenCalledWith(threadId, "guest_abc");
     expect(mocks.handleChatStream).not.toHaveBeenCalled();
   });
 
@@ -178,11 +191,11 @@ describe("POST /api/chat", () => {
     await vi.waitFor(() =>
       expect(mocks.loadSourceLibrary).toHaveBeenCalledWith("user-1"),
     );
-    expect(mocks.consumeDailyQuota).not.toHaveBeenCalled();
+    expect(mocks.consumeChatQuota).not.toHaveBeenCalled();
 
     resolveOwner();
     expect((await pending).status).toBe(200);
-    expect(mocks.consumeDailyQuota).toHaveBeenCalledWith("user-1", "chat");
+    expect(mocks.consumeChatQuota).toHaveBeenCalledWith({ id: "user-1", isGuest: false });
   });
 
   it("keeps not found when the library read also fails", async () => {
@@ -192,14 +205,14 @@ describe("POST /api/chat", () => {
     mocks.loadSourceLibrary.mockRejectedValue(new Error("db down"));
 
     expect((await POST(request())).status).toBe(404);
-    expect(mocks.consumeDailyQuota).not.toHaveBeenCalled();
+    expect(mocks.consumeChatQuota).not.toHaveBeenCalled();
   });
 
   it("does not hide unexpected ownership failures", async () => {
     mocks.assertThreadOwner.mockRejectedValue(new Error("db down"));
 
     await expect(POST(request())).rejects.toThrow("db down");
-    expect(mocks.consumeDailyQuota).not.toHaveBeenCalled();
+    expect(mocks.consumeChatQuota).not.toHaveBeenCalled();
     expect(mocks.handleChatStream).not.toHaveBeenCalled();
   });
 });
@@ -209,10 +222,10 @@ it("passes the client's abort signal unchanged to Mastra", async () => {
   const req = new Request("http://localhost/api/chat", {
     method: "POST", body: JSON.stringify({ message, threadId }), signal: controller.signal,
   });
-  mocks.auth.mockResolvedValue({ userId: "user-1" });
+  mocks.getViewer.mockResolvedValue({ id: "user-1", isGuest: false });
   mocks.assertThreadOwner.mockResolvedValue(null);
   mocks.loadSourceLibrary.mockResolvedValue({ hasSources: true, allowedCreators: [] });
-  mocks.consumeDailyQuota.mockResolvedValue(true);
+  mocks.consumeChatQuota.mockResolvedValue(true);
   mocks.handleChatStream.mockResolvedValue(mocks.stream);
   await POST(req);
   const passed = mocks.handleChatStream.mock.lastCall?.[0].params.abortSignal;

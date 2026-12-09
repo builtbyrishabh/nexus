@@ -6,12 +6,12 @@
  * TL;DR - This is where all the tRPC server stuff is created and plugged in. The pieces you will
  * need to use are documented accordingly near the end.
  */
-import { auth } from "@clerk/nextjs/server";
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import { ZodError } from "zod";
 
 import { db } from "~/server/db";
+import { getViewer } from "~/server/viewer";
 
 /**
  * 1. CONTEXT
@@ -26,10 +26,9 @@ import { db } from "~/server/db";
  * @see https://trpc.io/docs/server/context
  */
 export const createTRPCContext = async (opts: { headers: Headers }) => {
-  const { userId } = await auth();
   return {
     db,
-    userId,
+    viewer: await getViewer(),
     ...opts,
   };
 };
@@ -118,8 +117,24 @@ export const publicProcedure = t.procedure.use(timingMiddleware);
 export const protectedProcedure = t.procedure
   .use(timingMiddleware)
   .use(({ ctx, next }) => {
-    if (!ctx.userId) {
-      throw new TRPCError({ code: "UNAUTHORIZED" });
+    if (!ctx.viewer || ctx.viewer.isGuest) {
+      throw new TRPCError({
+        code: "UNAUTHORIZED",
+        message: "Sign in to manage your own library.",
+      });
     }
-    return next({ ctx: { ...ctx, userId: ctx.userId } });
+    return next({ ctx: { ...ctx, userId: ctx.viewer.id } });
+  });
+
+/**
+ * Viewer (guest-allowed) procedure
+ *
+ * For the public demo: a signed-in user or a guest. `ctx.userId` is the guest's own ID, so guests
+ * get their own threads and only the shared catalog, through the same ownership checks.
+ */
+export const viewerProcedure = t.procedure
+  .use(timingMiddleware)
+  .use(({ ctx, next }) => {
+    if (!ctx.viewer) throw new TRPCError({ code: "UNAUTHORIZED" });
+    return next({ ctx: { ...ctx, userId: ctx.viewer.id } });
   });

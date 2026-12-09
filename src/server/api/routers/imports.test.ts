@@ -38,8 +38,10 @@ const retryableJob = {
   status: "failed",
   summary: { failed: 1 },
 };
+const viewer = (userId: string | null) =>
+  userId ? { id: userId, isGuest: userId.startsWith("guest_") } : null;
 const caller = (userId: string | null) =>
-  importsRouter.createCaller({ db, userId, headers: new Headers() });
+  importsRouter.createCaller({ db, viewer: viewer(userId), headers: new Headers() });
 
 describe("imports router ownership boundary", () => {
   beforeEach(() => {
@@ -195,5 +197,17 @@ describe("imports router ownership boundary", () => {
   it("requires authentication", async () => {
     await expect(caller(null).byId({ jobId })).rejects.toBeInstanceOf(TRPCError);
     expect(service.get).not.toHaveBeenCalled();
+  });
+
+  it("shows guests the shared catalog but keeps imports for signed-in users", async () => {
+    library.list.mockResolvedValue([]);
+
+    await expect(caller("guest_abc").sources()).resolves.toEqual([]);
+    expect(library.list).toHaveBeenCalledWith("guest_abc");
+    await expect(caller("guest_abc").start({ scope: "@creator" })).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    expect(quota.consume).not.toHaveBeenCalled();
+    expect(service.start).not.toHaveBeenCalled();
   });
 });

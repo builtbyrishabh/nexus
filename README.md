@@ -133,6 +133,8 @@ relevancy, context precision, refusals, citations, and retrieval recall, next to
 ## Pre-launch limits
 
 - Chat requests are limited to 8,000 text characters and the latest 20 messages are sent to the model.
+- Signed-out visitors use the public demo: they chat with the shared catalog without an account, at
+  20 messages per browser and 1,000 across all guests per UTC day. Importing needs an account.
 - Each user may send 100 chat messages and start 3 imports or retries per UTC day. These per-user limits do not
   replace provider budgets or an edge-level global rate limit.
 - Imports embed and contextualize transcript chunks, so they can incur AI provider charges even when

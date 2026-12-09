@@ -1,8 +1,9 @@
 "use client";
 
-import { UserButton } from "@clerk/nextjs";
+import { Show, SignInButton, UserButton } from "@clerk/nextjs";
 import {
   Library,
+  LogIn,
   MessageSquare,
   Plus,
 } from "lucide-react";
@@ -226,14 +227,27 @@ export function Sidebar() {
           <SidebarMenuItem>
             <ThemeToggle />
           </SidebarMenuItem>
-          <SidebarMenuItem>
-            <SidebarMenuButton asChild tooltip="Account" size="lg">
-              <div>
-                <UserButton appearance={{ elements: { avatarBox: "size-7" } }} />
-                <span>Account</span>
-              </div>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
+          <Show when="signed-in">
+            <SidebarMenuItem>
+              <SidebarMenuButton asChild tooltip="Account" size="lg">
+                <div>
+                  <UserButton appearance={{ elements: { avatarBox: "size-7" } }} />
+                  <span>Account</span>
+                </div>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </Show>
+          {/* Guests are using the public demo; signing in adds their own channels. */}
+          <Show when="signed-out">
+            <SidebarMenuItem>
+              <SignInButton>
+                <SidebarMenuButton tooltip="Sign in to add your own channels">
+                  <LogIn />
+                  <span>Sign in to add your channels</span>
+                </SidebarMenuButton>
+              </SignInButton>
+            </SidebarMenuItem>
+          </Show>
         </SidebarMenu>
       </SidebarFooter>
       <SidebarRail />
