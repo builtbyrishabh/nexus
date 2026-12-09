@@ -7,7 +7,6 @@ const mocks = vi.hoisted(() => ({
   assertThreadOwner: vi.fn(),
   loadSourceLibrary: vi.fn(),
   handleChatStream: vi.fn(),
-  createUIMessageStream: vi.fn(() => ({ legacy: true })),
   createUIMessageStreamResponse: vi.fn(() => new Response("stream")),
   stream: new ReadableStream(),
   mastra: { id: "mastra" },
@@ -20,7 +19,6 @@ vi.mock("ai", async (importOriginal) => {
   const actual = await importOriginal<typeof import("ai")>();
   return {
     ...actual,
-    createUIMessageStream: mocks.createUIMessageStream,
     createUIMessageStreamResponse: mocks.createUIMessageStreamResponse,
   };
 });

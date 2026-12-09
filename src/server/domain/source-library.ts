@@ -1,24 +1,12 @@
 import { and, desc, eq, or, sql } from "drizzle-orm";
-import { z } from "zod";
 
 import { db } from "~/server/db";
 import { source, userSource } from "~/server/db/schema";
-import { PUBLIC_CREATOR_HANDLE } from "~/server/domain/source-access";
-
-export const allowedCreatorSchema = z.object({
-  handle: z.string().min(1),
-  displayName: z.string().min(1),
-});
-
-export type AllowedCreator = z.infer<typeof allowedCreatorSchema>;
-
-export const nexusRequestContextSchema = z.object({
-  userId: z.string().min(1),
-  hasSources: z.boolean(),
-  allowedCreators: z.array(allowedCreatorSchema),
-});
-
-export type NexusRequestContext = z.infer<typeof nexusRequestContextSchema>;
+import {
+  PUBLIC_CREATOR_HANDLE,
+  type SourceLibrary,
+} from "~/server/domain/source-access";
+type AllowedCreator = SourceLibrary["allowedCreators"][number];
 
 /** Give one user access to a canonical source without duplicating its content. */
 export async function attachSourceToUser(
@@ -176,7 +164,7 @@ export async function listLibraryCreators(userId: string) {
 /** Load the searchable-library facts available to this user. */
 export async function loadSourceLibrary(
   userId: string,
-): Promise<Pick<NexusRequestContext, "hasSources" | "allowedCreators">> {
+): Promise<SourceLibrary> {
   const rows = await db
     .select({
       handle: source.creatorHandle,

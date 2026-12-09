@@ -2,17 +2,36 @@ import { z } from "zod";
 
 import type { Evidence } from "~/server/domain/types";
 
+const MAX_CITATION_NUMBER = 999;
+
+/** One counter per answer, shared by every search in the agent run. */
+export class CitationCounter {
+  #next = 1;
+
+  /** Reserve a contiguous range synchronously and return its first number. */
+  reserve(count: number): number {
+    const first = this.#next;
+    if (first + count - 1 > MAX_CITATION_NUMBER) {
+      throw new RangeError(
+        `Search evidence exceeds ${MAX_CITATION_NUMBER} citations for one answer`,
+      );
+    }
+    this.#next += count;
+    return first;
+  }
+}
+
 export const catalogEvidenceSchema = z.object({
+  n: z.number().int().min(1).max(MAX_CITATION_NUMBER),
   citationId: z.string().min(1),
-  /** Model-ready evidence retained for persisted payload compatibility. */
+  /** Model-ready evidence with the retrieval context blurb. */
   text: z.string(),
-  /** Exact source text for user-visible quoting. Missing on older persisted payloads. */
-  rawText: z.string().optional(),
+  /** Exact source text for user-visible quoting. */
+  rawText: z.string(),
   /** Generated retrieval context, displayed separately and never presented as a quote. */
   context: z.string().optional(),
   title: z.string(),
-  // Optional for citation payloads persisted before author attribution shipped.
-  author: z.string().nullable().optional(),
+  author: z.string().nullable(),
   url: z.string().url(),
   startSec: z.number().nonnegative().optional(),
   timestamp: z.string().optional(),
@@ -24,74 +43,39 @@ export const catalogSearchResultSchema = z.object({
 });
 
 export type CatalogEvidence = z.infer<typeof catalogEvidenceSchema>;
-export type CatalogSearchResult = z.infer<typeof catalogSearchResultSchema>;
 
-/**
- * One cited ID: the instructed `cite:<id>`, or a bare chunk UUID, which the model sometimes writes
- * without the prefix. Only the UUID shape counts without `cite:`, so ordinary Markdown brackets
- * stay prose.
- */
-const CITED_ID = String.raw`(?:cite:)?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?<=cite:)[^\]\s,]+)`;
-const citedId = new RegExp(CITED_ID, "g");
-/**
- * One inline marker with its leading whitespace: `[cite:a]`, `[a]`, or `[a, cite:b]`. A bracket
- * followed by `(` is a Markdown link, not a marker.
- */
-const citationMarker = new RegExp(
-  String.raw`\s*\[${CITED_ID}(?:,\s*${CITED_ID})*\](?!\()`,
-  "g",
-);
+// Code spans and fences (unclosed ones run to the end) match first so their brackets are skipped.
+const numberedCitation = /```[\s\S]*?(?:```|$)|`[^`\n]*`|\[([1-9]\d{0,2})\](?!\()/g;
 
-function markerIds(marker: string): string[] {
-  return [...marker.matchAll(citedId)].map((match) => match[1]!);
+/** Locate complete numbered markers in reading order, leaving Markdown links and code alone. */
+export function parseCitations(text: string) {
+  return Array.from(text.matchAll(numberedCitation))
+    .filter((match) => match[1])
+    .map((match) => ({
+      n: Number(match[1]),
+      start: match.index,
+      end: match.index + match[0].length,
+    }));
 }
 
-/**
- * The one citation parser, shared by the answer UI and the eval. Replaces each inline marker with
- * `render(ids)`, where `ids` are the evidence IDs that marker cites, in order.
- */
-export function replaceCitations(
+/** Replace markers, exposing the text between them with trailing horizontal space removed. */
+export function mapCitations(
   text: string,
-  render: (ids: string[]) => string,
+  render: (n: number, precedingText: string) => string,
 ): string {
-  return text.replace(citationMarker, (marker) => render(markerIds(marker)));
+  let result = "";
+  let cursor = 0;
+  for (const { n, start, end } of parseCitations(text)) {
+    const precedingText = text.slice(cursor, start).replace(/[ \t]+$/, "");
+    result += precedingText + render(n, precedingText);
+    cursor = end;
+  }
+  return result + text.slice(cursor);
 }
 
-/** Every evidence ID cited in `text`, in reading order, repeats included. */
-export function citationIds(text: string): string[] {
-  return [...text.matchAll(citationMarker)].flatMap(([marker]) =>
-    markerIds(marker),
-  );
-}
-
-const WRITTEN_ID = String.raw`[0-9a-f]{8}(?:-[0-9a-f]+)*`;
-const writtenId = new RegExp(String.raw`\b${WRITTEN_ID}\b`, "g");
-/** Brackets that hold nothing but a list of IDs, however the model wrote them. */
-const writtenMarker = new RegExp(
-  String.raw`\[(?:cite:)?${WRITTEN_ID}(?:,\s*(?:cite:)?${WRITTEN_ID})*\](?!\()`,
-  "g",
-);
-
-/**
- * Restore bracketed evidence IDs the model miscopied: shortened to their first eight characters
- * (`[459bbd2d]`), or with the end of another ID. Only an ID whose first eight characters match
- * exactly one of `evidenceIds` is restored, so other bracketed text stays prose.
- * Run this on an answer before parsing its citations.
- */
-export function expandCitationIds(
-  text: string,
-  evidenceIds: Iterable<string>,
-): string {
-  const ids = new Set(evidenceIds);
-  return text.replace(writtenMarker, (marker) =>
-    marker.replace(writtenId, (written) => {
-      if (ids.has(written)) return written;
-      const matches = [...ids].filter((id) =>
-        id.startsWith(written.slice(0, 8)),
-      );
-      return matches.length === 1 ? matches[0]! : written;
-    }),
-  );
+/** Remove citation markers when copying an answer or recalling it as model context. */
+export function stripCitations(text: string): string {
+  return mapCitations(text, () => "");
 }
 
 /** Seconds → "m:ss" or "h:mm:ss". */
@@ -120,10 +104,11 @@ export function evidenceText(e: Evidence): string {
   return e.context ? `Context: ${e.context}\n${e.text}` : e.text;
 }
 
-/** Convert one retrieval result into the tool output shared by the model and citation UI. */
-export function toCatalogEvidence(evidence: Evidence): CatalogEvidence {
+/** Attach an answer-local number and source details to a retrieval result. */
+export function toCatalogEvidence(evidence: Evidence, n: number): CatalogEvidence {
   const startSec = evidence.locator?.startSec;
   return {
+    n,
     citationId: evidence.chunkId,
     text: evidenceText(evidence),
     rawText: evidence.excerpt,
