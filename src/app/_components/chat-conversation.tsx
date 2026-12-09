@@ -34,7 +34,8 @@ import { CHAT_LENGTH_ERROR, CHAT_QUOTA_ERROR } from "~/lib/chat-limits";
 import { stripCitations } from "~/server/domain/citations";
 import { api } from "~/trpc/react";
 
-const loadCitedAnswer = () => import("~/app/_components/answer");
+/** Downloads the Markdown answer renderer, the heaviest part of the chat. Safe to call repeatedly. */
+export const loadCitedAnswer = () => import("~/app/_components/answer");
 
 // Answers render through Streamdown, so they load in their own chunk instead of with the page.
 // React keeps whatever this resolves to for the session, so a transient failure gets one retry;

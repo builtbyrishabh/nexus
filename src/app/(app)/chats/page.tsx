@@ -1,40 +1,20 @@
 "use client";
 
 import { useQueryState } from "nuqs";
-import { type ComponentProps, type ComponentType, lazy, Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 
-import type { ChatConversation as LoadedConversation } from "~/app/_components/chat-conversation";
+import { ChatConversation, loadCitedAnswer } from "~/app/_components/chat-conversation";
 import { PromptBox } from "~/app/_components/prompt-box";
 import { firstCreatorName } from "~/app/_components/source-view";
 import { api } from "~/trpc/react";
 
 const newThreadId = () => crypto.randomUUID();
 
-const loadChatConversation = () => import("~/app/_components/chat-conversation");
-
-// The conversation loads in its own chunk after the page. React keeps whatever this resolves to
-// for the session, so a transient failure gets one retry; after that, a missing chunk (such as
-// after a deploy) shows a reload prompt instead of crashing the app.
-type ChatConversationProps = ComponentProps<typeof LoadedConversation>;
-const ChatConversation = lazy<ComponentType<ChatConversationProps>>(() =>
-  loadChatConversation().catch(loadChatConversation).then(
-    (module) => ({ default: module.ChatConversation }),
-    () => ({ default: ChatLoadError }),
-  ),
-);
-
-function preloadChat() {
-  void Promise.all([
-    loadChatConversation(),
-    import("~/app/_components/answer"),
-  ]).catch(() => undefined);
-}
-
 /**
  * The chat SPA. One mounted page holds both the empty "new chat" surface and the live
  * conversation; the active thread lives in `?id=`. Starting or switching a chat is a shallow nuqs
- * update, so the page stays mounted and skips the RSC round-trip.
+ * flip (no route change, no RSC round-trip, no remount of this page) — instant.
  */
 function ChatsHarness() {
   const utils = api.useUtils();
@@ -53,14 +33,17 @@ function ChatsHarness() {
   );
   const sourcesQuery = api.imports.sources.useQuery();
 
-  // Fetch the conversation and answer renderer right after hydration, before the first submit.
-  useEffect(preloadChat, []);
+  // Fetch the answer renderer alongside the thread's history, not after it.
+  useEffect(() => {
+    if (activeId) void loadCitedAnswer().catch(() => undefined);
+  }, [activeId]);
 
   function startChat(text: string) {
     const threadId = draftThreadId;
     // A freshly minted thread has no history, so skip fetching it.
     utils.chats.messages.setData({ threadId }, []);
-    // Set the seed before the `?id=` flip so the conversation can send it as soon as it mounts.
+    // Set the seed synchronously, before the `?id=` flip, so the conversation renders with it on
+    // the first frame — no gap.
     setCommittedSeed({ threadId, text });
     const now = new Date();
     utils.chats.list.setData(undefined, (prev) => [
@@ -77,7 +60,7 @@ function ChatsHarness() {
     setDraftThreadId(newThreadId());
   }
 
-  function renderDraftChat(pending = false) {
+  if (!activeId) {
     const firstCreator = firstCreatorName(sourcesQuery.data ?? []);
     const suggestions = firstCreator
       ? [
@@ -100,7 +83,6 @@ function ChatsHarness() {
           <PromptBox
             autoFocus
             placeholder="Ask a question…"
-            status={pending ? "submitted" : "ready"}
             onSubmit={startChat}
           />
           {sourcesQuery.data?.length === 0 ? (
@@ -117,7 +99,6 @@ function ChatsHarness() {
                 <button
                   key={suggestion}
                   type="button"
-                  disabled={pending}
                   onClick={() => startChat(suggestion)}
                   className="rounded-full border bg-card px-3 py-1.5 text-sm text-muted-foreground transition hover:border-primary/30 hover:text-foreground"
                 >
@@ -131,8 +112,6 @@ function ChatsHarness() {
     );
   }
 
-  if (!activeId) return renderDraftChat();
-
   const seedForActive =
     committedSeed?.threadId === activeId ? committedSeed.text : null;
 
@@ -141,30 +120,13 @@ function ChatsHarness() {
   }
 
   return (
-    <Suspense fallback={seedForActive ? renderDraftChat(true) : <ChatSkeleton />}>
-      <ChatConversation
-        key={activeId}
-        threadId={activeId}
-        initialMessages={messagesQuery.data ?? []}
-        seed={seedForActive}
-        onSeedSent={() => setCommittedSeed(null)}
-      />
-    </Suspense>
-  );
-}
-
-function ChatLoadError() {
-  return (
-    <div className="mx-auto flex max-w-3xl flex-col items-center gap-3 px-4 py-16 text-center">
-      <p className="text-muted-foreground">Couldn&apos;t load the chat.</p>
-      <button
-        type="button"
-        onClick={() => window.location.reload()}
-        className="rounded-full border bg-card px-4 py-1.5 text-sm hover:border-primary/30"
-      >
-        Reload
-      </button>
-    </div>
+    <ChatConversation
+      key={activeId}
+      threadId={activeId}
+      initialMessages={messagesQuery.data ?? []}
+      seed={seedForActive}
+      onSeedSent={() => setCommittedSeed(null)}
+    />
   );
 }
 
