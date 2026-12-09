@@ -42,9 +42,9 @@ export const env = createEnv({
      * Cross-encoder reranker, routed through the AI Gateway. Slots into retrieve() between RRF
      * fusion and neighbor expansion. Provider is swappable (Cohere/Voyage/…) via this one knob.
      */
-    RERANK_MODEL: z.string().default("cohere/rerank-v3.5"),
+    RERANK_MODEL: z.string().default("cohere/rerank-v5-fast"),
     /** LLM judge for the eval scorers (Faithfulness/Answer-Relevancy/Context-Precision). */
-    EVAL_MODEL: z.string().default("openai/gpt-5.6-luna"),
+    EVAL_MODEL: z.string().default("openai/gpt-6-luna"),
     /** Clerk user whose persisted source library the production eval exercises. */
     EVAL_USER_ID: z.string().min(1).optional(),
     /**
