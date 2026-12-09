@@ -7,11 +7,13 @@
     with citations that deep-link to the exact moment each claim came from.
   </p>
   <p>
-    <a href="https://nexus-ten-teal.vercel.app"><strong>Live demo</strong></a>
+    <a href="https://nexus.rishabhjadoun.com"><strong>Live demo</strong></a>
     ·
     <a href="docs/ARCHITECTURE.md">Architecture</a>
     ·
     <a href="docs/DESIGN.md">Product design</a>
+    ·
+    <a href="docs/BENCHMARKS.md">Benchmarks</a>
     ·
     <a href="CONTRIBUTING.md">Contributing</a>
   </p>
@@ -127,7 +129,7 @@ pnpm build
 ```
 
 `pnpm eval` runs the production agent against grounded-answer cases and scores faithfulness, answer
-relevancy, and context precision.
+relevancy, and context precision. Latest results: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## Pre-launch limits
 
