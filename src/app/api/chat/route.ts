@@ -1,5 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import { handleChatStream } from "@mastra/ai-sdk";
+import { MessageList } from "@mastra/core/agent/message-list";
 import { TRPCError } from "@trpc/server";
 import { createUIMessageStreamResponse } from "ai";
 
@@ -7,7 +8,7 @@ import { parseChatRequest } from "~/app/api/chat/request";
 import { CHAT_QUOTA_ERROR } from "~/lib/chat-limits";
 import { assertThreadOwner, messageStorageId } from "~/server/chat/threads";
 import { loadSourceLibrary } from "~/server/domain/source-library";
-import { mastra, NEXUS_MAX_STEPS } from "~/server/mastra";
+import { mastra, nexusMemory, NEXUS_MAX_STEPS } from "~/server/mastra";
 import { createNexusRequestContext } from "~/server/mastra/request-context";
 import { consumeDailyQuota } from "~/server/usage-quota";
 
@@ -27,8 +28,9 @@ export async function POST(req: Request) {
   // The no-op catch keeps an early 404/429 return from leaving its rejection unhandled.
   const libraryRead = loadSourceLibrary(userId);
   libraryRead.catch(() => undefined);
+  let thread: Awaited<ReturnType<typeof assertThreadOwner>>;
   try {
-    await assertThreadOwner(threadId, userId);
+    thread = await assertThreadOwner(threadId, userId);
   } catch (error) {
     if (error instanceof TRPCError && error.code === "NOT_FOUND") {
       return new Response("Not found", { status: 404 });
@@ -43,12 +45,21 @@ export async function POST(req: Request) {
   const library = await libraryRead;
   const requestContext = createNexusRequestContext(userId, library);
 
+  // Save the question now so reopening the thread can show it while Mastra answers.
+  const scopedMessage = { ...message, id: messageStorageId(userId, threadId, message.id) };
+  if (!thread) await nexusMemory.createThread({ threadId, resourceId: userId });
+  await nexusMemory.saveMessages({
+    messages: new MessageList({ threadId, resourceId: userId })
+      .add(scopedMessage, "input")
+      .get.all.db(),
+  });
+
   const stream = await handleChatStream({
     mastra,
     agentId: "nexus",
     version: "v7",
     params: {
-      messages: [{ ...message, id: messageStorageId(userId, threadId, message.id) }],
+      messages: [scopedMessage],
       memory: { thread: threadId, resource: userId },
       requestContext,
       maxSteps: NEXUS_MAX_STEPS,

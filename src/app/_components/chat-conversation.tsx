@@ -124,8 +124,12 @@ export function ChatConversation({
     [],
   );
 
+  const lastMessage = messages.at(-1);
   const waiting =
-    status === "submitted" && messages.at(-1)?.role === "user";
+    !error &&
+    lastMessage?.role === "user" &&
+    (status === "submitted" ||
+      (status === "ready" && lastMessage.id === initialMessages.at(-1)?.id));
 
   async function copyAnswer(messageId: string, answer: string) {
     try {
@@ -153,7 +157,7 @@ export function ChatConversation({
             const answer = textOf(message);
             const isCurrentAssistant =
               message.role === "assistant" &&
-              message.id === messages.at(-1)?.id;
+              message.id === lastMessage?.id;
 
             return (
               <Message
@@ -203,7 +207,7 @@ export function ChatConversation({
           {waiting && (
             <Message from="assistant" className="max-w-full">
               <MessageContent className="text-muted-foreground">
-                <span className="animate-pulse">Thinking…</span>
+                <span role="status" className="motion-safe:animate-pulse">Thinking…</span>
               </MessageContent>
             </Message>
           )}

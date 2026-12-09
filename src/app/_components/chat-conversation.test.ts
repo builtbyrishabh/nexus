@@ -70,6 +70,19 @@ it("renders each answer using only its own completed searches", async () => {
   expect(html.match(/title="Second video"/g)).toHaveLength(1);
   expect(html).not.toContain('aria-label="Open source 2"');
   expect(html).not.toContain("[1]");
+  expect(html).not.toContain("Thinking…");
+});
+
+it("shows one Thinking indicator below an unanswered saved question", async () => {
+  const { html, errors } = await render(ChatConversation, [{
+    id: "question",
+    role: "user",
+    parts: [{ type: "text", text: "Unanswered question" }],
+  }]);
+
+  expect(errors).toEqual([]);
+  expect(html).toMatch(/Unanswered question.*role="status"[^>]*>Thinking…/);
+  expect(html.match(/Thinking…/g)).toHaveLength(1);
 });
 
 const plainAnswer: UIMessage[] = [
