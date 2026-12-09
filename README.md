@@ -13,6 +13,8 @@
     ·
     <a href="docs/DESIGN.md">Product design</a>
     ·
+    <a href="docs/BENCHMARKS.md">Benchmarks</a>
+    ·
     <a href="CONTRIBUTING.md">Contributing</a>
   </p>
   <p>
@@ -129,6 +131,7 @@ pnpm build
 `pnpm eval` runs the production agent against grounded-answer cases and scores faithfulness, answer
 relevancy, context precision, refusals, citations, and retrieval recall, next to cost and latency per case.
 `pnpm eval --retrieval` scores retrieval alone for about $0.002 a case.
+Latest results: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## Pre-launch limits
 
