@@ -1,20 +1,31 @@
 "use client";
 
 import { useQueryState } from "nuqs";
-import { Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 
-import { ChatConversation, loadCitedAnswer } from "~/app/_components/chat-conversation";
 import { PromptBox } from "~/app/_components/prompt-box";
 import { firstCreatorName } from "~/app/_components/source-view";
 import { api } from "~/trpc/react";
 
 const newThreadId = () => crypto.randomUUID();
 
+const loadChatConversation = () => import("~/app/_components/chat-conversation");
+const ChatConversation = lazy(async () => ({
+  default: (await loadChatConversation()).ChatConversation,
+}));
+
+function preloadChat() {
+  void Promise.all([
+    loadChatConversation(),
+    import("~/app/_components/answer"),
+  ]).catch(() => undefined);
+}
+
 /**
  * The chat SPA. One mounted page holds both the empty "new chat" surface and the live
  * conversation; the active thread lives in `?id=`. Starting or switching a chat is a shallow nuqs
- * flip (no route change, no RSC round-trip, no remount of this page) — instant.
+ * update, so the page stays mounted and skips the RSC round-trip.
  */
 function ChatsHarness() {
   const utils = api.useUtils();
@@ -33,17 +44,16 @@ function ChatsHarness() {
   );
   const sourcesQuery = api.imports.sources.useQuery();
 
-  // Fetch the answer renderer alongside the thread's history, not after it.
+  // Fetch the conversation and answer renderer alongside the thread's history.
   useEffect(() => {
-    if (activeId) void loadCitedAnswer().catch(() => undefined);
+    if (activeId) preloadChat();
   }, [activeId]);
 
   function startChat(text: string) {
     const threadId = draftThreadId;
     // A freshly minted thread has no history, so skip fetching it.
     utils.chats.messages.setData({ threadId }, []);
-    // Set the seed synchronously, before the `?id=` flip, so the conversation renders with it on
-    // the first frame — no gap.
+    // Set the seed before the `?id=` flip so the conversation can send it as soon as it mounts.
     setCommittedSeed({ threadId, text });
     const now = new Date();
     utils.chats.list.setData(undefined, (prev) => [
@@ -56,11 +66,12 @@ function ChatsHarness() {
       ...(prev ?? []),
     ]);
 
+    preloadChat();
     void setActiveId(threadId); // shallow by default — page stays mounted
     setDraftThreadId(newThreadId());
   }
 
-  if (!activeId) {
+  function renderDraftChat(pending = false) {
     const firstCreator = firstCreatorName(sourcesQuery.data ?? []);
     const suggestions = firstCreator
       ? [
@@ -72,7 +83,7 @@ function ChatsHarness() {
 
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4">
-        <div className="w-full max-w-2xl">
+        <div className="w-full max-w-2xl" onInput={preloadChat}>
           <h1 className="mb-2 text-center text-3xl font-semibold text-foreground">
             Ask the catalog
           </h1>
@@ -83,6 +94,7 @@ function ChatsHarness() {
           <PromptBox
             autoFocus
             placeholder="Ask a question…"
+            status={pending ? "submitted" : "ready"}
             onSubmit={startChat}
           />
           {sourcesQuery.data?.length === 0 ? (
@@ -99,6 +111,7 @@ function ChatsHarness() {
                 <button
                   key={suggestion}
                   type="button"
+                  disabled={pending}
                   onClick={() => startChat(suggestion)}
                   className="rounded-full border bg-card px-3 py-1.5 text-sm text-muted-foreground transition hover:border-primary/30 hover:text-foreground"
                 >
@@ -112,6 +125,8 @@ function ChatsHarness() {
     );
   }
 
+  if (!activeId) return renderDraftChat();
+
   const seedForActive =
     committedSeed?.threadId === activeId ? committedSeed.text : null;
 
@@ -120,13 +135,15 @@ function ChatsHarness() {
   }
 
   return (
-    <ChatConversation
-      key={activeId}
-      threadId={activeId}
-      initialMessages={messagesQuery.data ?? []}
-      seed={seedForActive}
-      onSeedSent={() => setCommittedSeed(null)}
-    />
+    <Suspense fallback={seedForActive ? renderDraftChat(true) : <ChatSkeleton />}>
+      <ChatConversation
+        key={activeId}
+        threadId={activeId}
+        initialMessages={messagesQuery.data ?? []}
+        seed={seedForActive}
+        onSeedSent={() => setCommittedSeed(null)}
+      />
+    </Suspense>
   );
 }
 

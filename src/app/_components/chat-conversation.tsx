@@ -30,12 +30,10 @@ import {
   MessageContent,
 } from "~/components/ai-elements/message";
 import { CHAT_LENGTH_ERROR, CHAT_QUOTA_ERROR } from "~/lib/chat-limits";
+import { stripCitations } from "~/server/domain/citations";
 import { api } from "~/trpc/react";
 
-/** Downloads the Markdown answer renderer, the heaviest part of the chat. Safe to call repeatedly. */
-export const loadCitedAnswer = () => import("~/app/_components/answer");
-
-const loadCitations = () => import("~/server/domain/citations");
+const loadCitedAnswer = () => import("~/app/_components/answer");
 
 // Answers render through Streamdown, so they load in their own chunk instead of with the page.
 // React keeps whatever this resolves to for the session, so a transient failure gets one retry;
@@ -44,20 +42,16 @@ type CitedAnswerProps = ComponentProps<typeof RenderedAnswer>;
 const CitedAnswer = lazy<ComponentType<CitedAnswerProps>>(() =>
   loadCitedAnswer().catch(loadCitedAnswer).then(
     (module) => ({ default: module.CitedAnswer }),
-    async () => {
-      const citations = await loadCitations().catch(() => undefined);
-      return {
-        default: function PlainAnswer({ message }) {
-          const text = textOf(message);
-          return <PlainText text={citations?.stripCitations(text) ?? text} />;
-        },
-      };
-    },
+    () => ({ default: PlainAnswer }),
   ),
 );
 
 function PlainText({ text }: { text: string }) {
   return <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</p>;
+}
+
+function PlainAnswer({ message }: CitedAnswerProps) {
+  return <PlainText text={stripCitations(textOf(message))} />;
 }
 
 /** One live AI SDK conversation, keyed by its persisted Mastra thread. */
@@ -133,14 +127,7 @@ export function ChatConversation({
 
   async function copyAnswer(messageId: string, answer: string) {
     try {
-      // Start the clipboard write within the click even if the parser is still loading.
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          "text/plain": loadCitations().then(
-            ({ stripCitations }) => new Blob([stripCitations(answer)], { type: "text/plain" }),
-          ),
-        }),
-      ]);
+      await navigator.clipboard.writeText(stripCitations(answer));
     } catch {
       return;
     }
@@ -184,7 +171,7 @@ export function ChatConversation({
                   }
                 >
                   {message.role === "assistant" ? (
-                    <Suspense fallback={<PlainText text={answer} />}>
+                    <Suspense fallback={<PlainAnswer message={message} />}>
                       <CitedAnswer
                         message={message}
                         showSources={status !== "streaming" || !isCurrentAssistant}
