@@ -462,7 +462,7 @@
         </li>
         <li class="w">
           <span class="f-name">src/app/(app)/chats/page.tsx</span><span class="f-min">~7 min</span>
-          <span class="f-why">The SPA harness. The active thread is <code>?id=</code> via <code>nuqs</code>; starting/switching is a shallow flip (no remount). A thread id is minted up front (<code>crypto.randomUUID</code>) so a brand-new chat has a stable id before its first turn persists; a carried <code>?q=</code> seeds the composer once.</span>
+          <span class="f-why">The SPA harness. The active thread is <code>?id=</code> via <code>nuqs</code>; starting/switching is a shallow flip (no remount). A thread id is minted up front (<code>crypto.randomUUID</code>) so a brand-new chat has a stable id before its first turn persists. Only the thread id is carried in the URL.</span>
         </li>
         <li class="w">
           <span class="f-name">src/app/_components/chat-conversation.tsx</span><span class="f-min">~5 min</span>
