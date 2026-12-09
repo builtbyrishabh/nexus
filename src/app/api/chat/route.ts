@@ -23,6 +23,10 @@ export async function POST(req: Request) {
   if (!parsed.ok) return new Response(parsed.error, { status: 400 });
 
   const { message, threadId } = parsed.request;
+  // The library read is side-effect free, so start it now to overlap the ownership check.
+  // The no-op catch keeps an early 404/429 return from leaving its rejection unhandled.
+  const libraryRead = loadSourceLibrary(userId);
+  libraryRead.catch(() => undefined);
   try {
     await assertThreadOwner(threadId, userId);
   } catch (error) {
@@ -36,7 +40,7 @@ export async function POST(req: Request) {
     return new Response(CHAT_QUOTA_ERROR, { status: 429 });
   }
 
-  const library = await loadSourceLibrary(userId);
+  const library = await libraryRead;
   const requestContext = createNexusRequestContext(userId, library);
 
   const stream = await handleChatStream({
