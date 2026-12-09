@@ -1,14 +1,14 @@
 import type { UIMessage } from "ai";
 import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it, vi } from "vitest";
+import { prerenderToNodeStream } from "react-dom/static";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { ChatConversation } from "~/app/_components/chat-conversation";
 import { TooltipProvider } from "~/components/ui/tooltip";
 
 vi.mock("~/trpc/react", () => ({ api: { useUtils: () => ({}) } }));
 
-it("renders each answer using only its own completed searches", () => {
+it("renders each answer using only its own completed searches", async () => {
   const messages: UIMessage[] = [
     {
       id: "first-answer",
@@ -61,14 +61,9 @@ it("renders each answer using only its own completed searches", () => {
     },
   ];
 
-  const html = renderToStaticMarkup(
-    createElement(TooltipProvider, {
-      children: createElement(ChatConversation, {
-        threadId: "thread-1",
-        initialMessages: messages,
-      }),
-    }),
-  );
+  const { html, errors } = await render(ChatConversation, messages);
+
+  expect(errors).toEqual([]);
 
   expect(html.match(/aria-label="Open source 1"/g)).toHaveLength(2);
   expect(html.match(/title="First video"/g)).toHaveLength(1);
@@ -76,3 +71,58 @@ it("renders each answer using only its own completed searches", () => {
   expect(html).not.toContain('aria-label="Open source 2"');
   expect(html).not.toContain("[1]");
 });
+
+const plainAnswer: UIMessage[] = [
+  {
+    id: "answer",
+    role: "assistant",
+    parts: [{ type: "text", text: "Practice daily [1]." }],
+  },
+];
+
+/** Re-import the conversation with an answer renderer that fails its first `failures` loads. */
+async function conversationWithFlakyRenderer(failures: number) {
+  vi.resetModules();
+  let attempts = 0;
+  vi.doMock("~/app/_components/answer", async (importOriginal) => {
+    if (attempts++ < failures) throw new Error("ChunkLoadError");
+    return importOriginal();
+  });
+  return (await import("~/app/_components/chat-conversation")).ChatConversation;
+}
+
+afterEach(() => {
+  vi.doUnmock("~/app/_components/answer");
+});
+
+it("retries a renderer download that fails once", async () => {
+  const { html, errors } = await render(await conversationWithFlakyRenderer(1), plainAnswer);
+
+  expect(errors).toEqual([]);
+  expect(html).toContain("data-streamdown");
+});
+
+it("keeps answers readable as plain text when the renderer keeps failing", async () => {
+  const { html, errors } = await render(await conversationWithFlakyRenderer(2), plainAnswer);
+
+  expect(errors).toEqual([]);
+  expect(html).not.toContain("data-streamdown");
+  expect(html).toContain("Practice daily.");
+});
+
+async function render(
+  Conversation: typeof ChatConversation,
+  initialMessages: UIMessage[],
+) {
+  const errors: unknown[] = [];
+  // Prerendering waits for the lazily loaded answer renderer; a load error lands in `errors`.
+  const { prelude } = await prerenderToNodeStream(
+    createElement(TooltipProvider, {
+      children: createElement(Conversation, { threadId: "thread-1", initialMessages }),
+    }),
+    { onError: (error) => void errors.push(error) },
+  );
+  let html = "";
+  for await (const chunk of prelude) html += String(chunk);
+  return { html, errors };
+}

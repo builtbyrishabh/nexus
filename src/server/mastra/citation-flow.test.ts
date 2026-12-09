@@ -8,7 +8,8 @@ import { readUIMessageStream } from "ai";
 import { MockLanguageModelV3, simulateReadableStream } from "ai/test";
 import { expect, it, vi } from "vitest";
 
-import { citationRegistry, textOf } from "~/app/_components/answer";
+import { citationRegistry } from "~/app/_components/answer";
+import { textOf } from "~/app/_components/message-text";
 import { catalogInputProcessors } from "~/server/mastra/citation-processors";
 import {
   createNexusRequestContext,

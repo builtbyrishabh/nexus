@@ -11,7 +11,8 @@ import {
   useState,
 } from "react";
 
-import { MessageResponse } from "~/components/ai-elements/message";
+import { textOf } from "~/app/_components/message-text";
+import { MessageResponse } from "~/components/ai-elements/message-response";
 import { isSecureYouTubeVideoUrl } from "~/lib/youtube-url";
 import {
   catalogSearchResultSchema,
@@ -44,14 +45,6 @@ export function citationRegistry(
   }
 
   return citations;
-}
-
-/** The assistant/user text of a native AI SDK message. */
-export function textOf(message: UIMessage): string {
-  return message.parts
-    .filter((part) => part.type === "text")
-    .map((part) => part.text)
-    .join("");
 }
 
 /** Resolve cited chunks in order of first mention. */
