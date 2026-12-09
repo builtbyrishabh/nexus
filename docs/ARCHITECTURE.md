@@ -41,13 +41,16 @@ The route does not recall history, assemble model messages, control tool phases,
 
 ## Retrieval
 
-The search tool accepts one input:
+The search tool accepts:
 
 ```ts
-{ query: string }
+{ query: string; creatorHandle?: string }
 ```
 
-It always searches the full ingested catalog. There is no creator scope, request context, or rerank toggle.
+Retrieval filters candidates to the user's library and the public creator catalog, with an optional
+creator filter. Dense search requires pgvector 0.8+ and uses transaction-local HNSW settings
+(`iterative_scan = strict_order`, `ef_search = 100`) to continue past inaccessible chunks while
+preserving distance order. Sparse search runs concurrently with dense search.
 
 The fixed retrieval pipeline is:
 
