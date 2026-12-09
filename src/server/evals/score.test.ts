@@ -89,16 +89,18 @@ describe("assessUnsupportedAnswer", () => {
   });
 });
 
-it("scores a follow-up with history in the question and evidence in the grounding context", async () => {
-  const answer = "They plan their day before opening their inbox.";
-  const reason = "The retrieved evidence supports the answer.";
+const answer = "They plan their day before opening their inbox.";
+const reason = "The retrieved evidence supports the answer.";
+
+/** A judge model that answers every Mastra scorer step with a passing verdict. */
+function passingJudge() {
   const outputs = {
     claims: { claims: [answer] },
     statements: { statements: [answer] },
     verdicts: { verdicts: [{ context_index: 0, verdict: "yes", reason }] },
     results: { results: [{ result: "yes", reason }] },
   };
-  const model = new MockLanguageModelV3({
+  return new MockLanguageModelV3({
     provider: "openai",
     modelId: "gpt-4.1",
     doStream: async ({ responseFormat }) => {
@@ -120,6 +122,10 @@ it("scores a follow-up with history in the question and evidence in the groundin
       };
     },
   });
+}
+
+it("scores a follow-up with history in the question and evidence in the grounding context", async () => {
+  const model = passingJudge();
   gateway.mockReturnValue(model);
 
   await expect(scoreAnswer({ ...followUp, answer })).resolves.toEqual({
@@ -141,4 +147,14 @@ it("scores a follow-up with history in the question and evidence in the groundin
     ),
     expect.stringContaining("Input: " + questionWithHistory),
   ]));
+});
+
+it("scores context precision as zero without asking a judge when no evidence was retrieved", async () => {
+  const model = passingJudge();
+  gateway.mockReturnValue(model);
+
+  const scores = await scoreAnswer({ ...followUp, contextTexts: [], answer });
+
+  expect(scores.contextPrecision).toBe(0);
+  expect(userPrompts(model).some((prompt) => prompt.includes("Context pieces to evaluate"))).toBe(false);
 });

@@ -188,6 +188,7 @@ describe("AnswerText", () => {
         root.render(answerText({
           text: "First claim [1].\n\nSecond claim [2",
           citations: new Map([[1, citation]]),
+          streaming: true,
           onCitationClick,
         }));
       });
@@ -201,6 +202,7 @@ describe("AnswerText", () => {
         root.render(answerText({
           text: "First claim [1].\n\nSecond claim [2].",
           citations: new Map([[1, citation], [2, second]]),
+          streaming: true,
           onCitationClick,
         }));
       });
