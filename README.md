@@ -129,7 +129,9 @@ pnpm build
 ```
 
 `pnpm eval` runs the production agent against grounded-answer cases and scores faithfulness, answer
-relevancy, and context precision. Latest results: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+relevancy, context precision, refusals, citations, and retrieval recall, next to cost and latency per case.
+`pnpm eval --retrieval` scores retrieval alone for about $0.002 a case.
+Latest results: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## Pre-launch limits
 
@@ -148,10 +150,6 @@ The key design rule is simple: use native library behavior for chat and own cust
 the product needs differentiated retrieval or verifiable citations. The full request path, data
 contracts, retrieval pipeline, and tradeoffs live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Copyright
+## License
 
-© 2026 Rishabh Singh.
-
-No project-wide license is offered for this revision. Previously licensed copies
-retain the permissions granted under their original terms. Third-party components
-remain subject to their own licenses.
+[MIT](LICENSE) © 2026 Rishabh Singh.

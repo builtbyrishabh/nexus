@@ -1,5 +1,7 @@
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { start } from "workflow/api";
+import { after } from "next/server";
+import { captureEvent } from "~/server/telemetry";
 
 import { db } from "~/server/db";
 import {
@@ -109,7 +111,10 @@ export async function listChannelImports(userId: string) {
 }
 
 /** Enqueue first, then persist the run ID as optional operational metadata. */
-export async function launchChannelImport(jobId: string): Promise<void> {
+export async function launchChannelImport(
+  jobId: string,
+  userId: string,
+): Promise<void> {
   let run: Awaited<ReturnType<typeof start>>;
   try {
     run = await start(runChannelImport, [jobId]);
@@ -124,6 +129,13 @@ export async function launchChannelImport(jobId: string): Promise<void> {
       .where(eq(channelImport.id, jobId));
     throw error;
   }
+
+  after(() =>
+    captureEvent(userId, {
+      event: "import_started",
+      properties: { import_id: jobId, run_id: run.runId },
+    }),
+  );
 
   try {
     await db
@@ -147,7 +159,7 @@ export async function startChannelImport(userId: string, scope: string) {
     .returning({ id: channelImport.id });
   if (!job) throw new Error("Failed to create the channel import");
 
-  await launchChannelImport(job.id);
+  await launchChannelImport(job.id, userId);
 
   return { jobId: job.id };
 }
@@ -240,7 +252,7 @@ export async function retryFailedChannelImport(userId: string, jobId: string) {
 
   if (!claimed) throw new ImportNotRetryableError();
 
-  await launchChannelImport(jobId);
+  await launchChannelImport(jobId, userId);
 
   return { jobId };
 }

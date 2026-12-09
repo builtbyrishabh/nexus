@@ -1,3 +1,5 @@
+vi.mock("server-only", () => ({}));
+vi.mock("next/server", () => ({ after: (task: () => unknown) => task() }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
@@ -30,6 +32,7 @@ const mocks = vi.hoisted(() => {
 
   return {
     db,
+    captureEvent: vi.fn(),
     discover: vi.fn(),
     itemsQuery,
     start: vi.fn(),
@@ -42,6 +45,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("~/server/db", () => ({ db: mocks.db }));
 vi.mock("workflow/api", () => ({ start: mocks.start }));
+vi.mock("~/server/telemetry", () => ({ captureEvent: mocks.captureEvent }));
 vi.mock("~/server/ingest/youtube-loader", () => ({
   discoverYoutubeChannel: mocks.discover,
 }));
@@ -154,21 +158,26 @@ describe("channel import launch", () => {
     mocks.setRejectRunIdWrite(true);
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-    await expect(launchChannelImport("job-1")).resolves.toBeUndefined();
+    await expect(launchChannelImport("job-1", "user-1")).resolves.toBeUndefined();
 
     expect(mocks.updates).toEqual([{ workflowRunId: "run-1" }]);
+    expect(mocks.captureEvent).toHaveBeenCalledExactlyOnceWith("user-1", {
+      event: "import_started",
+      properties: { import_id: "job-1", run_id: "run-1" },
+    });
     log.mockRestore();
   });
 
   it("marks the job failed when the workflow was not enqueued", async () => {
     mocks.start.mockRejectedValue(new Error("queue unavailable"));
 
-    await expect(launchChannelImport("job-1")).rejects.toThrow(
+    await expect(launchChannelImport("job-1", "user-1")).rejects.toThrow(
       "queue unavailable",
     );
 
     expect(mocks.updates).toEqual([
       expect.objectContaining({ status: "failed", error: "queue unavailable" }),
     ]);
+    expect(mocks.captureEvent).not.toHaveBeenCalled();
   });
 });

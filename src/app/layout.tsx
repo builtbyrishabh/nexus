@@ -5,6 +5,7 @@ import { type Metadata } from "next";
 import { Geist } from "next/font/google";
 import { headers } from "next/headers";
 
+import { AnalyticsIdentity } from "~/app/_components/analytics-identity";
 import { ThemeProvider } from "~/app/_components/theme-provider";
 
 export const metadata: Metadata = {
@@ -38,7 +39,10 @@ export default async function RootLayout({
     <ClerkProvider dynamic>
       <html lang="en" className={geist.variable} suppressHydrationWarning>
         <body className="bg-background text-foreground antialiased">
-          <ThemeProvider nonce={nonce}>{children}</ThemeProvider>
+          <ThemeProvider nonce={nonce}>
+            <AnalyticsIdentity />
+            {children}
+          </ThemeProvider>
         </body>
       </html>
     </ClerkProvider>

@@ -7,6 +7,7 @@
  */
 
 import type { CatalogEvidence } from "~/server/domain/citations";
+import type { RankScores } from "~/server/evals/retrieval";
 
 /** The three Tier-1 eval axes (docs canonical set). Each in [0, 1]. */
 export type AxisScores = {
@@ -26,18 +27,30 @@ export const AXES = [
   { key: "contextPrecision", label: "context precision" },
 ] as const satisfies readonly { key: keyof AxisScores; label: string }[];
 
+/** Recorded spend, calls without valid cost metadata, and wall-clock time for one case. */
+export type CaseCost = { costUsd: number; missingCostCalls: number; latencyMs: number };
+
+/** Production-path usage for one agent run. Judge calls are not part of it. */
+type AgentUsage = CaseCost & {
+  inputTokens: number;
+  outputTokens: number;
+  toolCalls: number;
+};
+
 /**
  * One graded case. `scores` is present for every *answerable* case — real judge scores when the
  * model answered, all-zero when it wrongly refused (a refusal on an answerable case is a failure,
  * not an un-graded case) — and absent for expected-refusal cases, which are graded by the decision
- * alone.
+ * alone. `retrieval` scores the agent's first search against the case's expected evidence.
  */
 export type CaseResult = {
   id: string;
   expectRefusal: boolean;
   refused: boolean;
-  citationsValid?: boolean;
+  citationsValid: boolean;
   scores?: AxisScores;
+  retrieval?: RankScores;
+  usage: AgentUsage;
   /** What the model said and what it was shown — for `--verbose` inspection; the gate ignores both. */
   answer?: string;
   citations?: CatalogEvidence[];
@@ -57,10 +70,26 @@ export const DEFAULT_THRESHOLDS: EvalThresholds = {
   citationAccuracy: 1,
 };
 
+/** Mean recall@K and MRR over the cases that carry expected evidence. */
+export type RetrievalSummary = { recall: number; mrr: number; graded: number };
+
+export type CostSummary = {
+  totalUsd: number;
+  usdPerCase: number;
+  missingCostCalls: number;
+  p50Ms: number;
+  p95Ms: number;
+};
+
 export type EvalSummary = {
   means: AxisScores;
   refusalAccuracy: number;
   citationAccuracy: number;
+  retrieval: RetrievalSummary;
+  cost: CostSummary;
+  inputTokensPerCase: number;
+  outputTokensPerCase: number;
+  toolCallsPerCase: number;
   scored: number; // answerable cases (the denominator of the axis means)
   total: number;
   passed: boolean;
@@ -73,6 +102,37 @@ function mean(values: number[]): number {
     : values.reduce((a, b) => a + b, 0) / values.length;
 }
 
+/** Nearest-rank percentile; `p` in (0, 1]. */
+function percentile(values: number[], p: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)] ?? 0;
+}
+
+export function summarizeRetrieval(
+  results: { retrieval?: RankScores }[],
+): RetrievalSummary {
+  const graded = results.flatMap((result) =>
+    result.retrieval ? [result.retrieval] : [],
+  );
+  return {
+    recall: mean(graded.map((scores) => scores.recall)),
+    mrr: mean(graded.map((scores) => scores.reciprocalRank)),
+    graded: graded.length,
+  };
+}
+
+export function summarizeCost(costs: CaseCost[]): CostSummary {
+  const totalUsd = costs.reduce((sum, cost) => sum + cost.costUsd, 0);
+  const latencies = costs.map((cost) => cost.latencyMs);
+  return {
+    totalUsd,
+    usdPerCase: costs.length === 0 ? 0 : totalUsd / costs.length,
+    missingCostCalls: costs.reduce((sum, cost) => sum + cost.missingCostCalls, 0),
+    p50Ms: percentile(latencies, 0.5),
+    p95Ms: percentile(latencies, 0.95),
+  };
+}
+
 /**
  * Means are taken over the *answerable* cases (`!expectRefusal`), not "cases the model chose to
  * answer" — otherwise a wrongful refusal silently drops out of the denominator and a model that
@@ -82,6 +142,8 @@ function mean(values: number[]): number {
  * A refusal decision is correct when the model refused exactly on the out-of-corpus cases:
  * `refused === expectRefusal`. This catches both failure modes — answering when it should have
  * refused (hallucination risk) and refusing when the corpus covered it (lost coverage).
+ *
+ * Citation accuracy covers every case, so a malformed citation fails the run even in a refusal.
  */
 export function summarize(
   results: CaseResult[],
@@ -98,10 +160,11 @@ export function summarize(
       : results.filter((r) => r.refused === r.expectRefusal).length /
         results.length;
   const citationAccuracy =
-    answerable.length === 0
+    results.length === 0
       ? 0
-      : answerable.filter((result) => result.citationsValid === true).length /
-        answerable.length;
+      : results.filter((result) => result.citationsValid).length /
+        results.length;
+  const usage = results.map((result) => result.usage);
 
   const failures: string[] = [];
   for (const a of AXES) {
@@ -114,6 +177,11 @@ export function summarize(
     means,
     refusalAccuracy,
     citationAccuracy,
+    retrieval: summarizeRetrieval(results),
+    cost: summarizeCost(usage),
+    inputTokensPerCase: mean(usage.map((u) => u.inputTokens)),
+    outputTokensPerCase: mean(usage.map((u) => u.outputTokens)),
+    toolCallsPerCase: mean(usage.map((u) => u.toolCalls)),
     scored: answerable.length,
     total: results.length,
     passed: failures.length === 0,

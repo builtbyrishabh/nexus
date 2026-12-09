@@ -16,6 +16,7 @@ import {
 } from "react";
 
 import type { CitedAnswer as RenderedAnswer } from "~/app/_components/answer";
+import { captureEvent } from "~/lib/telemetry/client";
 import { textOf } from "~/app/_components/message-text";
 import { PromptBox } from "~/app/_components/prompt-box";
 import {
@@ -124,8 +125,12 @@ export function ChatConversation({
     [],
   );
 
+  const lastMessage = messages.at(-1);
   const waiting =
-    status === "submitted" && messages.at(-1)?.role === "user";
+    !error &&
+    lastMessage?.role === "user" &&
+    (status === "submitted" ||
+      (status === "ready" && lastMessage.id === initialMessages.at(-1)?.id));
 
   async function copyAnswer(messageId: string, answer: string) {
     try {
@@ -133,6 +138,10 @@ export function ChatConversation({
     } catch {
       return;
     }
+    void captureEvent({
+      event: "answer_copied",
+      properties: { thread_id: threadId, message_id: messageId },
+    });
     setCopiedId(messageId);
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
@@ -153,7 +162,7 @@ export function ChatConversation({
             const answer = textOf(message);
             const isCurrentAssistant =
               message.role === "assistant" &&
-              message.id === messages.at(-1)?.id;
+              message.id === lastMessage?.id;
 
             return (
               <Message
@@ -173,10 +182,11 @@ export function ChatConversation({
                   }
                 >
                   {message.role === "assistant" ? (
-                    <Suspense fallback={<PlainAnswer message={message} />}>
+                    <Suspense fallback={<PlainAnswer message={message} threadId={threadId} />}>
                       <CitedAnswer
                         message={message}
-                        showSources={status !== "streaming" || !isCurrentAssistant}
+                        threadId={threadId}
+                        streaming={status === "streaming" && isCurrentAssistant}
                       />
                     </Suspense>
                   ) : (
@@ -203,7 +213,7 @@ export function ChatConversation({
           {waiting && (
             <Message from="assistant" className="max-w-full">
               <MessageContent className="text-muted-foreground">
-                <span className="animate-pulse">Thinking…</span>
+                <span role="status" className="motion-safe:animate-pulse">Thinking…</span>
               </MessageContent>
             </Message>
           )}

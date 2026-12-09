@@ -4,15 +4,21 @@ import { TRPCError } from "@trpc/server";
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
+  captureEvent: vi.fn(),
+  captureException: vi.fn(),
   assertThreadOwner: vi.fn(),
   loadSourceLibrary: vi.fn(),
   handleChatStream: vi.fn(),
   createUIMessageStreamResponse: vi.fn(() => new Response("stream")),
   stream: new ReadableStream(),
   mastra: { id: "mastra" },
+  createThread: vi.fn(),
+  saveMessages: vi.fn(),
   consumeDailyQuota: vi.fn(),
 }));
 
+vi.mock("next/server", () => ({ after: vi.fn() }));
+vi.mock("~/server/telemetry", () => ({ captureEvent: mocks.captureEvent, captureException: mocks.captureException }));
 vi.mock("@clerk/nextjs/server", () => ({ auth: mocks.auth }));
 vi.mock("@mastra/ai-sdk", () => ({ handleChatStream: mocks.handleChatStream }));
 vi.mock("ai", async (importOriginal) => {
@@ -24,6 +30,8 @@ vi.mock("ai", async (importOriginal) => {
 });
 vi.mock("~/server/mastra", () => ({
   mastra: mocks.mastra,
+  nexusMemory: { createThread: mocks.createThread, saveMessages: mocks.saveMessages },
+  NEXUS_HISTORY_LIMIT: 20,
   NEXUS_MAX_STEPS: 30,
 }));
 vi.mock("~/server/chat/threads", async (importOriginal) => ({
@@ -70,9 +78,31 @@ describe("POST /api/chat", () => {
     mocks.consumeDailyQuota.mockResolvedValue(true);
   });
 
-  it("authenticates ownership and delegates the native message to Mastra", async () => {
+  it("saves the question before streaming with the same scoped message ID", async () => {
     const req = request();
-    const response = await POST(req);
+    let finishSave!: () => void;
+    mocks.saveMessages.mockReturnValueOnce(new Promise<void>((resolve) => {
+      finishSave = resolve;
+    }));
+    const pending = POST(req);
+
+    const id = `nexus:user-1:${threadId}:${message.id}`;
+    await vi.waitFor(() => expect(mocks.saveMessages).toHaveBeenCalledWith({
+      messages: [expect.objectContaining({
+        id,
+        threadId,
+        resourceId: "user-1",
+        role: "user",
+        content: expect.objectContaining({
+          parts: [expect.objectContaining(message.parts[0])],
+        }),
+      })],
+    }));
+    expect(mocks.createThread).toHaveBeenCalledExactlyOnceWith({ threadId, resourceId: "user-1" });
+    expect(mocks.createThread).toHaveBeenCalledBefore(mocks.saveMessages);
+    expect(mocks.handleChatStream).not.toHaveBeenCalled();
+    finishSave();
+    const response = await pending;
 
     expect(response.status).toBe(200);
     expect(mocks.assertThreadOwner).toHaveBeenCalledWith(threadId, "user-1");
@@ -82,11 +112,13 @@ describe("POST /api/chat", () => {
       agentId: "nexus",
       version: "v7",
       params: {
-        messages: [{ ...message, id: `nexus:user-1:${threadId}:${message.id}` }],
-        memory: { thread: threadId, resource: "user-1" },
+        messages: [{ ...message, id, parts: [expect.objectContaining(message.parts[0])] }],
+        memory: { thread: threadId, resource: "user-1", options: { lastMessages: 21 } },
         requestContext: expect.any(RequestContext),
         maxSteps: 30,
         abortSignal: req.signal,
+        onChunk: expect.any(Function), onFinish: expect.any(Function),
+        onError: expect.any(Function), onAbort: expect.any(Function),
       },
     });
     const call = mocks.handleChatStream.mock.calls[0]![0];
@@ -124,13 +156,15 @@ describe("POST /api/chat", () => {
     expect(mocks.handleChatStream).not.toHaveBeenCalled();
   });
 
-  it("returns 429 before invoking paid work when the daily quota is exhausted", async () => {
+  it("returns 429 without saving or starting the stream when the daily quota is exhausted", async () => {
     mocks.consumeDailyQuota.mockResolvedValue(false);
 
     const response = await POST(request());
 
     expect(response.status).toBe(429);
     expect(mocks.consumeDailyQuota).toHaveBeenCalledWith("user-1", "chat");
+    expect(mocks.createThread).not.toHaveBeenCalled();
+    expect(mocks.saveMessages).not.toHaveBeenCalled();
     expect(mocks.handleChatStream).not.toHaveBeenCalled();
   });
 
@@ -168,4 +202,21 @@ describe("POST /api/chat", () => {
     expect(mocks.consumeDailyQuota).not.toHaveBeenCalled();
     expect(mocks.handleChatStream).not.toHaveBeenCalled();
   });
+});
+
+it("passes the client's abort signal unchanged to Mastra", async () => {
+  const controller = new AbortController();
+  const req = new Request("http://localhost/api/chat", {
+    method: "POST", body: JSON.stringify({ message, threadId }), signal: controller.signal,
+  });
+  mocks.auth.mockResolvedValue({ userId: "user-1" });
+  mocks.assertThreadOwner.mockResolvedValue(null);
+  mocks.loadSourceLibrary.mockResolvedValue({ hasSources: true, allowedCreators: [] });
+  mocks.consumeDailyQuota.mockResolvedValue(true);
+  mocks.handleChatStream.mockResolvedValue(mocks.stream);
+  await POST(req);
+  const passed = mocks.handleChatStream.mock.lastCall?.[0].params.abortSignal;
+  expect(passed).toBe(req.signal);
+  controller.abort();
+  expect(passed.aborted).toBe(true);
 });
