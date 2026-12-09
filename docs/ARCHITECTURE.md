@@ -41,13 +41,16 @@ The route does not recall history, assemble model messages, control tool phases,
 
 ## Retrieval
 
-The search tool accepts one input:
+The search tool accepts:
 
 ```ts
-{ query: string }
+{ query: string; creatorHandle?: string }
 ```
 
-It always searches the full ingested catalog. There is no creator scope, request context, or rerank toggle.
+Retrieval filters candidates to the user's library and the public creator catalog, with an optional
+creator filter. Dense search requires pgvector 0.8+ and uses transaction-local HNSW settings
+(`iterative_scan = strict_order`, `ef_search = 100`) to continue past inaccessible chunks while
+preserving distance order. Sparse search runs concurrently with dense search.
 
 The fixed retrieval pipeline is:
 
@@ -67,29 +70,28 @@ Search returns structured tool output:
 
 ```ts
 type CatalogEvidence = {
+  n: number;          // unique within the answer, from 1 to 999
   citationId: string; // stable chunk ID
   text: string;       // model-ready context + source text
-  rawText?: string;   // exact source text; absent on older persisted payloads
+  rawText: string;    // exact source text
   context?: string;   // generated retrieval context, never presented as a quote
   title: string;
-  author?: string | null; // absent only on citation payloads persisted before attribution shipped
+  author: string | null;
   url: string;        // timestamp deep link when available
   startSec?: number;
   timestamp?: string;
 };
 ```
 
-The agent cites a claim as `[cite:<citationId>]`. The React client builds one registry from completed
-`searchCreatorCatalog` tool parts across the conversation. Each answer resolves only the IDs it
-actually cites, renders compact numbered controls, and shows a deduplicated Sources footer grouped
-by video. Selecting either opens the cited moment in an on-demand right drawer on desktop or bottom
-sheet on mobile.
+The model receives numbered evidence with its title, author, timestamp, and text. Mastra filters
+earlier search results from the provider prompt and strips citation markers from recalled assistant
+text. It keeps the original tool output and answer text in memory.
 
-The detail view quotes only `rawText`. Generated `context` is labeled separately, and older payloads
-without `rawText` show that the transcript excerpt is unavailable instead of presenting combined
-model evidence as a quote.
-
-Because tool calls and results are native AI SDK message parts persisted by Mastra, citations use the same path while streaming and after reload. There is no parallel `data-citations` protocol.
+The model cites claims inline as `[2]` or `[2][5]`. Each assistant message resolves numbers against its
+own completed search results. The UI numbers citation controls by first mention, groups cited
+moments by video, and omits unresolved markers. The source detail quotes `rawText` and labels
+generated `context` separately. Native AI SDK tool parts carry the same evidence during streaming
+and after reload.
 
 ## Ingestion
 

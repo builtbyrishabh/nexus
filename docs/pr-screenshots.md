@@ -2,12 +2,12 @@
 
 `.github/workflows/pr-screenshots.yml` adds screenshots of a pull request's UI change to its description. It is adapted from [Rakazo](https://github.com/elie222/rakazo)'s `pr-screenshots.yml` (Apache-2.0).
 
-1. Vercel finishes a preview of the pull request.
+1. Vercel finishes a preview of the pull request. To save build costs, a branch gets one preview, on its first push: `ignoreCommand` in `vercel.json` skips preview builds once the branch already has a successful deployment. Production (`main`) builds on every push.
 2. The workflow skips it when no file under `src/app`, `src/components`, `src/styles` or `public` changed.
 3. A Codex agent reads the diff, signs in to the preview as the test user and takes one to three screenshots of the change. It runs on a ChatGPT subscription login, not an API key.
 4. A trusted job checks the images, commits them to the `pr-screenshots` branch and writes a Screenshots section into the pull request description.
 
-To run it again for a pull request: `gh workflow run pr-screenshots.yml -f pr=<number>`.
+To run it again for a pull request: `gh workflow run pr-screenshots.yml -f pr=<number>`. It needs a finished preview of the pull request's current head commit, so it only works while the branch has no newer commits than its preview.
 
 ## Setup
 

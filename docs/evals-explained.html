@@ -416,7 +416,7 @@
       <tr><td class="mono">src/server/retrieval/retrieve.ts</td><td>Hybrid retrieval. Called unchanged, with <code>rerank</code> passed explicitly.</td><td>Yes: Postgres, embeddings, reranker</td><td>production</td></tr>
       <tr><td class="mono">src/server/mastra/index.ts</td><td>The Nexus agent under test, with its system instructions.</td><td>Yes: generation model</td><td>production</td></tr>
       <tr><td class="mono">src/server/util/pool.ts</td><td>Bounded concurrency so three cases run at once.</td><td>No</td><td>production</td></tr>
-      <tr><td class="mono">src/env.js</td><td>Declares <code>EVAL_MODEL</code> (default <code>zai/glm-5.3-flash</code>) and friends.</td><td>No</td><td>production</td></tr>
+      <tr><td class="mono">src/env.js</td><td>Declares <code>EVAL_MODEL</code> (default <code>openai/gpt-6-luna</code>) and friends.</td><td>No</td><td>production</td></tr>
     </tbody>
   </table></div>
   <div class="grid">
@@ -1000,7 +1000,7 @@ export async function scoreAnswer(input: {
     <div class="explain sticky">
       <h3>What goes in</h3>
       <div class="kv">
-        <dt>model</dt><dd><span class="ln">L27</span> The judge. <code>gateway(env.EVAL_MODEL)</code>, default <code>zai/glm-5.3-flash</code>, routed through the Vercel AI Gateway like every other model call. A separate knob from the generation model so you can make the judge stronger without touching production.</dd>
+        <dt>model</dt><dd><span class="ln">L27</span> The judge. <code>gateway(env.EVAL_MODEL)</code>, default <code>openai/gpt-6-luna</code>, routed through the Vercel AI Gateway like every other model call. A separate knob from the generation model so you can make the judge stronger without touching production.</dd>
         <dt>run.input</dt><dd><span class="ln">L28</span> The user's question, as a bare string.</dd>
         <dt>run.output</dt><dd><span class="ln">L28</span> The model's answer, as a bare string, citation markers and all.</dd>
         <dt>options.context</dt><dd><span class="ln">L33</span> <span class="ln">L38</span> The evidence texts in ranked order. Given to faithfulness and context precision, which need to know what the model read. Answer relevancy does not take it: relevance to the question does not depend on evidence.</dd>
@@ -1564,7 +1564,7 @@ Running golden set: rerank off vs on…
     <div class="row"><div class="who">mastra/index.ts<b>nexusAgent.generate()</b></div><div class="what">Generation model, system instructions with the refusal rule, returns text.<pre>"Dropping out let him drop in on a calligraphy class at Reed [1]. … designing the first Macintosh [2]. …"</pre></div></div>
     <div class="row"><div class="who">answer.ts<b>isRefusal(answer)</b></div><div class="what">Normalized answer ≠ normalized refusal sentence. <code>refused = false</code>.</div></div>
     <div class="row"><div class="who">run.ts<b>the grading ternary</b></div><div class="what"><code>expectRefusal</code> is falsy, <code>refused</code> is false, so call <code>scoreAnswer()</code>.</div></div>
-    <div class="row"><div class="who">score.ts<b>scoreAnswer()</b></div><div class="what">Builds three scorers on <code>gateway("zai/glm-5.3-flash")</code>, runs them in parallel with <code>{ input: query, output: answer }</code> and the five evidence texts as context.</div></div>
+    <div class="row"><div class="who">score.ts<b>scoreAnswer()</b></div><div class="what">Builds three scorers on <code>gateway("openai/gpt-6-luna")</code>, runs them in parallel with <code>{ input: query, output: answer }</code> and the five evidence texts as context.</div></div>
     <div class="row"><div class="who">@mastra/evals<b>faithfulness</b></div><div class="what">Extract 6 claims → verify → 5 yes, 1 unsure → <b>0.83</b>. (3 judge calls.)</div></div>
     <div class="row"><div class="who">@mastra/evals<b>answer relevancy</b></div><div class="what">Split into 4 statements → 3 yes, 1 unsure → (3 + 0.3) / 4 = <b>0.83</b>. (3 judge calls.)</div></div>
     <div class="row"><div class="who">@mastra/evals<b>context precision</b></div><div class="what">Verdicts by rank: Y Y Y N N → (1/1 + 2/2 + 3/3) / 3 = <b>1.00</b>. (2 judge calls.)</div></div>
@@ -1586,7 +1586,6 @@ Running golden set: rerank off vs on…
     <div class="explain">
       <div class="note warn"><b>Faithful to the wrong chunk still scores faithful.</b> If retrieval returns a chunk about being fired and the model answers the calligraphy question from it, every claim can be "supported" while the answer is off. Context precision is the axis meant to catch that, which is why its threshold matters even though it is the loosest.</div>
       <div class="note warn"><b>Context precision is graded against our own answer.</b> "Useful for generating the expected output" uses the generated answer as the expected output. A good chunk the model ignored can be marked irrelevant, and a bad answer can make its own evidence look precise. The score is best read as "how well did retrieval feed what was written".</div>
-      <div class="note warn"><b>Judge and generator are the same default model.</b> Both default to <code>zai/glm-5.3-flash</code>. Models tend to rate their own style favourably. <code>EVAL_MODEL</code> is a separate knob precisely so the judge can be made stronger or different; today it is not.</div>
     </div>
     <div class="explain">
       <div class="note warn"><b>Eleven cases is a smoke test, not a benchmark.</b> One case moving 0.2 shifts a mean 2.5 points. The gate is meaningful for catching regressions of the "it broke" kind, less so for ranking two close variants.</div>

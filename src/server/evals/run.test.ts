@@ -2,9 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const id = "459bbd2d-98ab-4682-acd9-a33ae1a702f8";
 const citation = {
+  n: 1,
   citationId: id,
   text: "Catalog evidence",
+  rawText: "Catalog evidence",
   title: "Example video",
+  author: null,
   url: "https://www.youtube.com/watch?v=abc&t=15",
   startSec: 15,
   timestamp: "0:15",
@@ -70,7 +73,7 @@ describe("runEvalSuite", () => {
         agentOutput(
           messages.at(-1)?.content === "unsupported"
             ? "The catalog does not provide enough evidence."
-            : `A grounded answer [cite:${id}].`,
+            : "A grounded answer [1].",
         ),
     );
     mocks.assessUnsupportedAnswer.mockImplementation(
@@ -112,23 +115,6 @@ describe("runEvalSuite", () => {
     expect(summary.passed).toBe(true);
   });
 
-  it("accepts a shortened evidence ID, which the chat also resolves", async () => {
-    mocks.generate.mockResolvedValueOnce(
-      agentOutput(`Grounded [${id.slice(0, 8)}].`),
-    );
-
-    const { results } = await runEvalSuite({
-      userId: "eval-user",
-      concurrency: 1,
-      cases: [
-        { id: "answer", query: "answerable", expectedEvidence },
-        { id: "refusal", query: "unsupported", expectRefusal: true },
-      ],
-    });
-
-    expect(results[0]).toMatchObject({ refused: false, citationsValid: true });
-  });
-
   it("never counts a cited answer as a refusal", async () => {
     mocks.assessUnsupportedAnswer.mockResolvedValue(true);
 
@@ -145,13 +131,9 @@ describe("runEvalSuite", () => {
     expect(summary.failures).toContain("refusalAccuracy");
   });
 
-  it("fails the run on an unresolved or malformed citation", async () => {
-    mocks.generate.mockResolvedValueOnce(
-      agentOutput("Grounded-sounding [cite:missing]."),
-    );
-    mocks.generate.mockResolvedValueOnce(
-      agentOutput(`The catalog does not cover it (${id}).`),
-    );
+  it("fails the run on a citation number the searches never returned", async () => {
+    mocks.generate.mockResolvedValueOnce(agentOutput("Grounded-sounding [1][7]."));
+    mocks.generate.mockResolvedValueOnce(agentOutput("The catalog does not cover it [9]."));
 
     const { results, summary } = await runEvalSuite({
       userId: "eval-user",
@@ -207,12 +189,9 @@ describe("runRetrievalSuite", () => {
 });
 
 describe("citationsMatchEvidence", () => {
-  it("accepts the bare evidence ID the UI also renders", () => {
-    expect(citationsMatchEvidence(`Grounded [${id}].`, [citation])).toBe(true);
+  it("requires every numbered marker to resolve to returned evidence", () => {
+    expect(citationsMatchEvidence("Grounded [1].", [citation])).toBe(true);
     expect(citationsMatchEvidence("No citation.", [citation])).toBe(true);
-    expect(
-      citationsMatchEvidence(`Mixed [${id}, cite:unknown].`, [citation]),
-    ).toBe(false);
-    expect(citationsMatchEvidence("Stray cite: marker.", [citation])).toBe(false);
+    expect(citationsMatchEvidence("Mixed [1][2].", [citation])).toBe(false);
   });
 });

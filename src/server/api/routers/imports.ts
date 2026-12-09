@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
+import { youTubeScopeSchema } from "~/lib/youtube-url";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import {
   listOwnedSources,
@@ -19,11 +20,12 @@ import {
 import { consumeDailyQuota } from "~/server/usage-quota";
 
 const jobIdSchema = z.string().uuid();
+const importInput = z.object({ scope: youTubeScopeSchema });
 
 /** Authenticated channel-import operations; ownership is always derived from Clerk context. */
 export const importsRouter = createTRPCRouter({
   preview: protectedProcedure
-    .input(z.object({ scope: z.string().trim().min(1).max(500) }))
+    .input(importInput)
     .query(({ input }) => previewChannelImport(input.scope)),
 
   list: protectedProcedure.query(({ ctx }) => listChannelImports(ctx.userId)),
@@ -39,7 +41,7 @@ export const importsRouter = createTRPCRouter({
     }),
 
   start: protectedProcedure
-    .input(z.object({ scope: z.string().trim().min(1).max(500) }))
+    .input(importInput)
     .mutation(async ({ ctx, input }) => {
       if (!(await consumeDailyQuota(ctx.userId, "import"))) {
         throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Daily import limit reached" });
