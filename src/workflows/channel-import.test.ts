@@ -1,3 +1,4 @@
+vi.mock("server-only", () => ({}));
 import { describe, expect, it, vi } from "vitest";
 
 const mockEnv = vi.hoisted(() => ({ SUPADATA_API_KEY: undefined as string | undefined }));

@@ -1,13 +1,10 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import { createHook, FatalError } from "workflow";
+import { createHook, FatalError, getWorkflowMetadata } from "workflow";
 
+import { captureEvent } from "~/server/telemetry";
 import { env } from "~/env";
 import { db } from "~/server/db";
-import {
-  channelImport,
-  channelImportItem,
-  source,
-} from "~/server/db/schema";
+import { channelImport, channelImportItem, source } from "~/server/db/schema";
 import {
   CHANNEL_IMPORT_LIMIT,
   importErrorMessage,
@@ -214,17 +211,27 @@ async function failImportVideo(itemId: string, error: string): Promise<void> {
     );
 }
 
-async function completeImport(jobId: string): Promise<void> {
+export async function completeImport(jobId: string): Promise<void> {
   "use step";
-  await db
+  const [job] = await db
     .update(channelImport)
     .set({ status: "completed", error: null, finishedAt: new Date() })
-    .where(eq(channelImport.id, jobId));
+    .where(eq(channelImport.id, jobId))
+    .returning({ userId: channelImport.userId });
+  if (job)
+    await captureEvent(job.userId, {
+      event: "import_finished",
+      properties: {
+        import_id: jobId,
+        run_id: getWorkflowMetadata().workflowRunId,
+        outcome: "completed",
+      },
+    });
 }
 
 async function failImport(jobId: string, error: string): Promise<void> {
   "use step";
-  await db.transaction(async (tx) => {
+  const [job] = await db.transaction(async (tx) => {
     await tx
       .update(channelImportItem)
       .set({ status: "failed", error })
@@ -234,9 +241,20 @@ async function failImport(jobId: string, error: string): Promise<void> {
           eq(channelImportItem.status, "processing"),
         ),
       );
-    await tx
+    return tx
       .update(channelImport)
       .set({ status: "failed", error, finishedAt: new Date() })
-      .where(eq(channelImport.id, jobId));
+      .where(eq(channelImport.id, jobId))
+      .returning({ userId: channelImport.userId });
   });
+  if (job)
+    await captureEvent(job.userId, {
+      event: "import_finished",
+      properties: {
+        import_id: jobId,
+        run_id: getWorkflowMetadata().workflowRunId,
+        outcome: "failed",
+        code: "workflow_failed",
+      },
+    });
 }

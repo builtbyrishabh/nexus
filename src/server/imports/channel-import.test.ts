@@ -1,3 +1,5 @@
+vi.mock("server-only", () => ({}));
+vi.mock("next/server", () => ({ after: vi.fn() }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
@@ -154,7 +156,7 @@ describe("channel import launch", () => {
     mocks.setRejectRunIdWrite(true);
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-    await expect(launchChannelImport("job-1")).resolves.toBeUndefined();
+    await expect(launchChannelImport("job-1", "user-1")).resolves.toBeUndefined();
 
     expect(mocks.updates).toEqual([{ workflowRunId: "run-1" }]);
     log.mockRestore();
@@ -163,7 +165,7 @@ describe("channel import launch", () => {
   it("marks the job failed when the workflow was not enqueued", async () => {
     mocks.start.mockRejectedValue(new Error("queue unavailable"));
 
-    await expect(launchChannelImport("job-1")).rejects.toThrow(
+    await expect(launchChannelImport("job-1", "user-1")).rejects.toThrow(
       "queue unavailable",
     );
 

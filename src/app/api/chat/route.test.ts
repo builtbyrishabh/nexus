@@ -4,6 +4,8 @@ import { TRPCError } from "@trpc/server";
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
+  captureEvent: vi.fn(),
+  captureException: vi.fn(),
   assertThreadOwner: vi.fn(),
   loadSourceLibrary: vi.fn(),
   handleChatStream: vi.fn(),
@@ -13,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   consumeDailyQuota: vi.fn(),
 }));
 
+vi.mock("next/server", () => ({ after: vi.fn() }));
+vi.mock("~/server/telemetry", () => ({ captureEvent: mocks.captureEvent, captureException: mocks.captureException }));
 vi.mock("@clerk/nextjs/server", () => ({ auth: mocks.auth }));
 vi.mock("@mastra/ai-sdk", () => ({ handleChatStream: mocks.handleChatStream }));
 vi.mock("ai", async (importOriginal) => {
@@ -87,6 +91,8 @@ describe("POST /api/chat", () => {
         requestContext: expect.any(RequestContext),
         maxSteps: 30,
         abortSignal: req.signal,
+        onChunk: expect.any(Function), onFinish: expect.any(Function),
+        onError: expect.any(Function), onAbort: expect.any(Function),
       },
     });
     const call = mocks.handleChatStream.mock.calls[0]![0];
@@ -168,4 +174,21 @@ describe("POST /api/chat", () => {
     expect(mocks.consumeDailyQuota).not.toHaveBeenCalled();
     expect(mocks.handleChatStream).not.toHaveBeenCalled();
   });
+});
+
+it("passes the client's abort signal unchanged to Mastra", async () => {
+  const controller = new AbortController();
+  const req = new Request("http://localhost/api/chat", {
+    method: "POST", body: JSON.stringify({ message, threadId }), signal: controller.signal,
+  });
+  mocks.auth.mockResolvedValue({ userId: "user-1" });
+  mocks.assertThreadOwner.mockResolvedValue(null);
+  mocks.loadSourceLibrary.mockResolvedValue({ hasSources: true, allowedCreators: [] });
+  mocks.consumeDailyQuota.mockResolvedValue(true);
+  mocks.handleChatStream.mockResolvedValue(mocks.stream);
+  await POST(req);
+  const passed = mocks.handleChatStream.mock.lastCall?.[0].params.abortSignal;
+  expect(passed).toBe(req.signal);
+  controller.abort();
+  expect(passed.aborted).toBe(true);
 });

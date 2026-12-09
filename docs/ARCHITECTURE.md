@@ -132,3 +132,13 @@ Agent looping, memory, title generation, streaming, tool persistence, and UI mes
 - [Mastra AI SDK integration](https://mastra.ai/docs/frameworks/agentic-uis/ai-sdk)
 - [Vercel AI SDK chatbot guide](https://ai-sdk.dev/docs/ai-sdk-ui/chatbot)
 - [Anthropic Contextual Retrieval](https://www.anthropic.com/engineering/contextual-retrieval)
+
+## Observability
+
+PostHog is optional: without `NEXT_PUBLIC_POSTHOG_KEY`, browser and server capture are off. The browser sends directly to `NEXT_PUBLIC_POSTHOG_HOST` using memory persistence. The documented `module.no-external` entry bundles only exception autocapture and Web Vitals; no remote scripts load. Pageviews follow history changes. Clicks, replay, console errors, surveys, site apps and feature flags are disabled. Clerk identity contains only the user ID and resets on sign-out or an account switch.
+
+One Zod registry allows six application events: accepted/finished chat turns, started/finished imports, answer copies and opened citations. It strips unknown properties. Chat callbacks use Mastra's lifecycle and the original request abort signal, with no telemetry deadline. Import events follow Workflow acceptance or committed terminal status; reporting failures cannot retry paid work. Environment and release tags come from Vercel's public system variables when available.
+
+Both SDKs share a recursive URL filter that removes credentials, query strings and fragments, including nested Web Vitals and `$set`/`$set_once`. Exceptions use a fail-closed allowlist: types, stack frames without source context, fixed source/code, digest and required transport identity. Messages, values, causes and arbitrary metadata are dropped. Do not add prompts, answers, transcripts, user profiles or raw error text to events. CSP remains report-only with the ingestion host added to `connect-src`; CSP reports are not sent to PostHog because they bypass this filter.
+
+A module-scoped node client sends immediately with a 2-second timeout and no retries. Request handlers schedule delivery with Next's `after()`; durable Workflow steps await delivery. `onRequestError` awaits delivery directly without request-scoped APIs. Next 15.5 may not await page-render error hooks on Vercel, so server delivery can be lost; the client recovery boundary also reports these failures. Source maps and LLM tracing are follow-up work.

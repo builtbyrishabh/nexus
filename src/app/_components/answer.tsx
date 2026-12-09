@@ -1,5 +1,8 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
+import { captureEvent } from "~/lib/telemetry/client";
+
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import {
   type ComponentProps,
@@ -193,9 +196,7 @@ export function SourceDetail({
         if (event.target === event.currentTarget) onClose?.();
       }}
     >
-      <aside
-        className="fixed inset-x-0 bottom-0 flex max-h-[85vh] flex-col rounded-t-2xl bg-card text-card-foreground shadow-2xl sm:inset-y-0 sm:left-auto sm:w-full sm:max-w-md sm:rounded-none"
-      >
+      <aside className="fixed inset-x-0 bottom-0 flex max-h-[85vh] flex-col rounded-t-2xl bg-card text-card-foreground shadow-2xl sm:inset-y-0 sm:left-auto sm:w-full sm:max-w-md sm:rounded-none">
         <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-border sm:hidden" />
         <header className="flex items-start justify-between gap-4 border-b px-5 py-4 sm:px-6 sm:py-5">
           <div className="min-w-0">
@@ -258,7 +259,8 @@ export function SourceDetail({
               rel="noreferrer"
               className="mt-6 flex min-h-11 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground no-underline"
             >
-              Watch on YouTube{citation.timestamp ? ` at ${citation.timestamp}` : ""} ↗
+              Watch on YouTube
+              {citation.timestamp ? ` at ${citation.timestamp}` : ""} ↗
             </a>
           )}
         </div>
@@ -275,8 +277,25 @@ export const CitedAnswer = memo(function CitedAnswer({
   message: UIMessage;
   showSources?: boolean;
 }) {
-  const [selectedSource, setSelectedSource] =
-    useState<CatalogEvidence | null>(null);
+  const [selectedSource, setSelectedSource] = useState<CatalogEvidence | null>(
+    null,
+  );
+  const threadId = useSearchParams()?.get("id");
+  function openSource(
+    citation: CatalogEvidence,
+    placement: "inline" | "sources",
+  ) {
+    setSelectedSource(citation);
+    if (threadId)
+      void captureEvent({
+        event: "citation_opened",
+        properties: {
+          thread_id: threadId,
+          message_id: message.id,
+          placement,
+        },
+      });
+  }
   const text = textOf(message);
   const citations = citationRegistry(message);
 
@@ -285,12 +304,12 @@ export const CitedAnswer = memo(function CitedAnswer({
       <AnswerText
         text={text}
         citations={citations}
-        onCitationClick={setSelectedSource}
+        onCitationClick={(citation) => openSource(citation, "inline")}
       />
       {showSources && (
         <SourcesFooter
           sources={citedSources(text, citations)}
-          onSourceClick={setSelectedSource}
+          onSourceClick={(citation) => openSource(citation, "sources")}
         />
       )}
       {selectedSource && (
@@ -365,7 +384,9 @@ export function AnswerText({
     return `[${number}](${CITATION_PREFIX}${number})`;
   });
   // Keep Streamdown from completing a citation in progress as a Markdown link.
-  const remend = /\[[1-9]\d{0,2}$/.test(text) ? partialCitationRemend : undefined;
+  const remend = /\[[1-9]\d{0,2}$/.test(text)
+    ? partialCitationRemend
+    : undefined;
 
   return (
     <CitationContext value={context}>
