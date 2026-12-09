@@ -256,6 +256,36 @@ describe("AnswerText", () => {
     expect(html).toContain('aria-label="Open source 1"');
   });
 
+  it("drops the streaming repair in place when the answer finishes", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const render = (streaming: boolean) =>
+      root.render(answerText({
+        text: "See [1]. Example `[1]",
+        citations: new Map([[1, citation]]),
+        streaming,
+      }));
+
+    try {
+      await act(() => render(true));
+      const chip = container.querySelector<HTMLButtonElement>('[aria-label="Open source 1"]');
+      if (!chip) throw new Error("Expected a citation chip");
+      chip.focus();
+
+      await act(() => render(false));
+
+      expect(container.textContent).toContain("Example `");
+      expect(container.querySelectorAll('[aria-label="Open source 1"]')).toHaveLength(2);
+      expect(document.activeElement).toBe(chip);
+    } finally {
+      await act(() => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("renders model-supplied link labels as ordinary text", () => {
     const html = renderToStaticMarkup(
       answerText({
