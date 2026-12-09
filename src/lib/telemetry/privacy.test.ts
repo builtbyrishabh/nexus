@@ -7,6 +7,26 @@ const sentinel = "PRIVATE_PROMPT_SENTINEL";
 const url = `https://user:password@example.com/chats?q=${sentinel}#${sentinel}`;
 
 describe("telemetry privacy", () => {
+  it("keeps valid SDK fields when another SDK field is malformed", () => {
+    const output = sanitizeEvent({
+      event: "$pageview",
+      properties: {
+        token: "phc_test",
+        distinct_id: "user-1",
+        $device_type: null,
+        navigation_type: "navigate",
+        $prev_pageview_duration: "invalid",
+      },
+    });
+    expect(output.properties).toMatchObject({
+      token: "phc_test",
+      distinct_id: "user-1",
+      navigation_type: "navigate",
+    });
+    expect(output.properties).not.toHaveProperty("$device_type");
+    expect(output.properties).not.toHaveProperty("$prev_pageview_duration");
+  });
+
   it("scrubs allowed URLs recursively and drops unknown keys and all person properties", () => {
     const output = sanitizeEvent({
       event: "$web_vitals",

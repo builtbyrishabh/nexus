@@ -163,18 +163,31 @@ function scrubValue(value: unknown): unknown {
   return value;
 }
 
+/** Keep each valid SDK field even when another SDK field has an unexpected type. */
+function parseSdkProperties(
+  schema: z.ZodObject,
+  properties: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(schema.shape).flatMap(([key, field]) => {
+      const result = field.safeParse(properties[key]);
+      return result.success && result.data !== undefined ? [[key, result.data]] : [];
+    }),
+  );
+}
+
 /** Fail closed on every event: schema-owned app properties plus explicit SDK analytics fields. */
 export function sanitizeProperties(
   event: string,
   properties: Record<string, unknown>,
 ): Record<string, unknown> {
-  const sdk = sdkPropertiesSchema.safeParse(properties);
+  const sdk = parseSdkProperties(sdkPropertiesSchema, properties);
   const app = telemetryEventSchema.safeParse({ event, properties });
-  const specific = sdkEventSchemas.get(event)?.safeParse(properties);
+  const specificSchema = sdkEventSchemas.get(event);
   const input = {
-    ...(sdk.success && sdk.data),
+    ...sdk,
     ...(app.success && app.data.properties),
-    ...(specific?.success && specific.data),
+    ...(specificSchema && parseSdkProperties(specificSchema, properties)),
     ...(event === "$exception" && { $process_person_profile: false }),
     ...telemetryTags,
   };
