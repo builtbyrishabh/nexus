@@ -1,16 +1,16 @@
 /**
- * The golden set: fixed questions over the public Alex Hormozi catalog (48 videos), which any
- * eval user can read. Most cases come from two "Scale or Fail" episodes: Caleb (Keys Roofing;
- * o64cI6tebnU) and Hassi Nazir (Smile Match Dentistry; uaLNfijnp-8). Every case was checked
- * against the indexed transcripts. Four kinds of case:
+ * The golden set: fixed questions over the 91 public Alex Hormozi videos any eval user can read.
+ * The first 36 cases were written for the original catalog, mainly around Keys Roofing and Smile
+ * Match Dentistry. The next 30 cover newer videos, stress-test retrieval of older moments on
+ * crowded topics, and add cross-video, follow-up, and refusal cases. Four kinds of case:
  *
  * - answerable: the catalog covers it. `expectedEvidence` names transcript moments that hold the
  *   answer. Candidates came from keyword search and `retrieve()`, then each chunk was read to
  *   confirm it. Moments neither surfaced may be missing, so use recall to compare runs.
- * - two-video: the answer needs evidence from both episodes.
+ * - two-video: the answer needs evidence from both videos, including older and newer uploads.
  * - follow-up: `history` holds an earlier turn and the query only makes sense with it.
  * - refusal (`expectRefusal`): the catalog does not cover it. Near-misses ask for a detail next to
- *   covered material (a shingle brand, a QuickBooks setup) that no transcript mentions.
+ *   covered material (a bin manufacturer, a booking app) that the relevant transcripts omit.
  *
  * When the corpus changes, re-verify the moments; the harness itself is corpus-agnostic.
  */
@@ -355,6 +355,214 @@ export const GOLDEN_SET: GoldenCase[] = [
     query: "How does he say to set that up in QuickBooks?",
     expectRefusal: true,
     note: "Follow-up near-miss: payment advice is covered; QuickBooks is never mentioned.",
+  },
+  // ── New catalog videos ───────────────────────────────────────────────────────────────────
+  {
+    id: "recruiting-return",
+    query: "In Alex’s 15 business lessons from 2026, what would he compare my hiring costs against to figure out whether I should spend more on recruiting?",
+    expectedEvidence: [{ videoId: "Lrew77330hc", startSec: 2303 }],
+    note: "Compare the lifetime gross profit per employee with the cost of acquiring that talent. Recruiting is a funnel worth measuring like customer acquisition.",
+  },
+  {
+    id: "founder-time-audit",
+    query: "In the 21-minute video on making money, how does Alex actually run a time audit when he can’t tell where his workday went?",
+    expectedEvidence: [{ videoId: "oUmxbNB6BH0", startSec: 163 }],
+    note: "Set a timer for 15 minutes, work, record what you just did in a spreadsheet, and repeat for a week.",
+  },
+  {
+    id: "reversible-team-decisions",
+    query: "In Alex’s video about speed, how does he decide whether a team should just make a call or spend more time thinking it through?",
+    expectedEvidence: [{ videoId: "rRI0iH-cpjg", startSec: 824 }],
+    note: "Ask whether the choice is reversible. When it is, the speed of acting and iterating often outweighs the small cost of reversing occasional mistakes.",
+  },
+  {
+    id: "closer-review-setter-notes",
+    query: "In the three-hour sales training, why does Alex have closers read the setter’s notes before calling a prospect?",
+    expectedEvidence: [{ videoId: "oVPXgRs0IdI", startSec: 10371 }],
+    note: "The prospect doesn't have to repeat themselves, which builds rapport. The closer can choose a fitting offer and prepare for likely objections.",
+  },
+  {
+    id: "personal-brand-first-proof",
+    query: "I’m starting a personal brand from scratch. In Alex’s 2027 brand video, what would give strangers a reason to listen to me?",
+    expectedEvidence: [{ videoId: "5rOIS7GHD5Y", startSec: 49 }],
+    note: "Show a meaningful accomplishment or distill a substantial body of firsthand work into something the audience can learn from quickly.",
+  },
+  {
+    id: "content-target-top-buyers",
+    query: "How does Alex use his highest-spending customers to decide which YouTube videos to make, and how does he tell if they actually drive sales?",
+    expectedEvidence: [{ videoId: "21flGkcZO3A", startSec: 583 }],
+    note: "Find shared problems among the top 20% by spend and make content that helps with them. Track description links with UTMs and send viewers to a next step such as a lead magnet.",
+  },
+  {
+    id: "lead-magnet-website-speed-audit",
+    query: "In Alex’s lead magnet training, how would a web agency make a free site-speed audit lead to paid work?",
+    expectedEvidence: [{ videoId: "Mst4hreQYl0", startSec: 624 }],
+    note: "Reveal the prospect's slow load time and quantify what improving it could do for conversions. His illustration uses nine seconds down to three and an estimated 18% lift.",
+  },
+  {
+    id: "owner-absence-test",
+    query: "Before I sign a lease for a second location, how does Alex suggest testing whether the first one can grow without me?",
+    expectedEvidence: [{ videoId: "mr4Pw66_490", startSec: 979 }],
+    note: "Take three months away. The business should grow without the owner's phone ringing. Flat performance still calls for work, except where growth is genuinely capped.",
+  },
+  {
+    id: "garby-upfront-break-even",
+    query: "When Alex worked with Philip at Garby Disposal, what costs did he want the first customer payment to cover?",
+    expectedEvidence: [{ videoId: "Wr6n_zNKvMk", startSec: 2972 }],
+    note: "$208: $50 in sales commission, $42 in service costs, and $116 for bins. Cover it up front to avoid financing the bins as the company grows.",
+  },
+  {
+    id: "entertainment-lawyer-flat-fee",
+    query: "What did Alex have the entertainment lawyer charge instead of billing by the hour, and why keep part of the fee tied to the outcome?",
+    expectedEvidence: [{ videoId: "3yAiVjcImQ4", startSec: 510 }],
+    note: "$5,800 upfront plus a commission if the client closes a deal. The success fee shows aligned incentives while the upfront payment covers the lawyer's risk.",
+  },
+  {
+    id: "book-launch-affiliate-trust",
+    query: "When Alex onboarded affiliates for his book launch, how did he reassure them their referrals would actually count?",
+    expectedEvidence: [{ videoId: "DaRXece2ItE", startSec: 714 }],
+    note: "Give each affiliate a personalized tracking link and a live leaderboard so they can see credit for referrals and where they stand.",
+  },
+  {
+    id: "department-process-change-budget",
+    query: "What does Alex’s conversation with Kira about changing team processes suggest about how often I should roll out a big change in one department?",
+    expectedEvidence: [{ videoId: "hfwZwPGsbIo", startSec: 799 }],
+    note: "A department may only absorb about one significant process change per quarter, sometimes fewer at a larger company. Choose what is worth one of those limited opportunities.",
+  },
+  // ── Older evidence on crowded topics ─────────────────────────────────────────────────────
+  {
+    id: "crowding-chiropractor-growth-order",
+    query: "For the Wyoming chiropractor who had stalled at $2.4 million, what order did Alex recommend for fixing pricing, running ads, and making more content?",
+    expectedEvidence: [{ videoId: "jqo0lVveh98", startSec: 326 }],
+    note: "Fix pricing and packaging first to free up cash, set up attribution before putting that cash into ads, then increase thought-leadership content cadence.",
+  },
+  {
+    id: "crowding-fence-sales-hiring-math",
+    query: "What numbers made Alex comfortable telling the $20 million family fence company to hire more salespeople?",
+    expectedEvidence: [{ videoId: "jqo0lVveh98", startSec: 2416 }],
+    note: "Ten reps doing $20M implies $2M each. At roughly 50% gross margin, that's $1M gross profit against up to $200K in pay for a top rep, a 5:1 ratio.",
+  },
+  {
+    id: "crowding-couplepreneurs-date-night",
+    query: "What did Alex suggest Kyle and Ariel try in place of Couplepreneurs’ five-day sales challenge, and why did he think more couples would attend?",
+    expectedEvidence: [{ videoId: "N5MExtki_VI", startSec: 518 }],
+    note: "Package the material and pitch as a single four-hour date night. The shorter commitment and date-night framing make it easier and more appealing to show up.",
+  },
+  {
+    id: "crowding-concierge-scan-giveaway",
+    query: "How did Alex want the Sarasota concierge medicine practice to get leads from its scan machine at local events?",
+    expectedEvidence: [{ videoId: "B-ogfFiQpXg", startSec: 849 }],
+    note: "Bring the scan machine to a local health, wealth, or business event each week. Use scans to attract people and offer a year of scans as the giveaway prize.",
+  },
+  {
+    id: "crowding-proshine-referral-economics",
+    query: "How did Alex suggest Corey make a dryer vent cleaning referral worthwhile for the HVAC partner and still make it pay for Proshine?",
+    expectedEvidence: [{ videoId: "OQf2Ba-Lp_4", startSec: 1735 }],
+    note: "The partner sells the $175 cleaning and keeps the proceeds; Proshine fulfills it for about $100 and converts some visits to additional work. At half converting, that implies about $200 CAC.",
+  },
+  {
+    id: "crowding-gym-launch-role-play-week",
+    query: "In the Q&A with education business owners, what did Gym Launch drill with front-desk staff and trainers on each day of its sales practice week?",
+    expectedEvidence: [{ videoId: "BYpTRiRqS1Y", startSec: 1188 }],
+    note: "Daily group role-play rotated through the opening, discovery, offer, objections and looping, then whichever topic the team needed most.",
+  },
+  // ── An older and a newer video ────────────────────────────────────────────────────────────
+  {
+    id: "two-video-boulder-giveaway-and-conversion",
+    query: "What were the prizes in Alex’s proposed summer camp giveaway for Boulder Adventure Park, and what sales bottleneck did Paul report when he came back for the $100K entrepreneur competition?",
+    expectedEvidence: [
+      { videoId: "xRxVpjeHmeA", startSec: 848 },
+      { videoId: "eq1bnI0JoXU", startSec: 447 },
+    ],
+    note: "The grand prize was a $5K full-summer experience; second place got $3K off. In the competition Paul said they received more than 3,700 leads and struggled to convert that volume.",
+  },
+  {
+    id: "two-video-lawyer-dental-sales-videos",
+    query: "What was Alex trying to accomplish with the short sales videos for Smile Match Dentistry and the entertainment lawyer? How did the content differ?",
+    expectedEvidence: [
+      { videoId: DENTAL, startSec: 1133 },
+      { videoId: "3yAiVjcImQ4", startSec: 675 },
+    ],
+    note: "Both educate prospects as part of the sale. Dental patients watch a short video in the office with patient proof and the process. The lawyer's five-to-seven-minute video explains the service and answers real sales-call FAQs.",
+  },
+  {
+    id: "two-video-annual-roofing-and-garby",
+    query: "Compare what a homeowner got for paying annually in Alex’s offers for Keys Roofing and Garby Disposal.",
+    expectedEvidence: [
+      { videoId: ROOFING, startSec: 755 },
+      { videoId: "Wr6n_zNKvMk", startSec: 2889 },
+    ],
+    note: "Keys Roofing: yearly roof check and two dollars of repair credit per dollar paid. Garby: both offers include three free months for switching; the annual commitment also includes the bin.",
+  },
+  // ── Follow-ups on newer videos ───────────────────────────────────────────────────────────
+  {
+    id: "follow-up-hotel-credit-limits",
+    history: [
+      { role: "user", content: "How does Alex suggest I get out of approving every routine decision in my business?" },
+      {
+        role: "assistant",
+        content: "In the video about building a business that runs itself, he suggests turning common requests into decision trees the team can follow.",
+      },
+    ],
+    query: "How does that work in his example of a hotel guest who had a bad stay?",
+    expectedEvidence: [{ videoId: "mr4Pw66_490", startSec: 495 }],
+    note: "Decide how to compensate the guest and set a dollar threshold under which staff can issue credit or a gift card without approval. Review the financials for exceptions.",
+  },
+  {
+    id: "follow-up-stylist-partner-events",
+    history: [
+      { role: "user", content: "How did Alex want Ashley, the personal stylist, to grow beyond referrals from matchmakers?" },
+      {
+        role: "assistant",
+        content: "He had her build a list of businesses already serving her ideal clients and increase her outreach to potential partners.",
+      },
+    ],
+    query: "What did he suggest she offer to do for those partners’ customers?",
+    expectedEvidence: [{ videoId: "SmiOK8Yun4s", startSec: 1246 }],
+    note: "Offer to host and pay for events for their clients, which makes the partner look good and gives Ashley an opportunity to sell styling services.",
+  },
+  // ── New refusals ──────────────────────────────────────────────────────────────────────────
+  {
+    id: "refuse-sourdough-hydration",
+    query: "What hydration does Alex use when baking his own sourdough bread?",
+    expectRefusal: true,
+    note: "Off-topic; the transcripts do not cover sourdough hydration.",
+  },
+  {
+    id: "refuse-acoustic-guitar-tuning",
+    query: "How does Alex tune his acoustic guitar before playing?",
+    expectRefusal: true,
+    note: "Off-topic; the transcripts do not cover acoustic guitar tuning.",
+  },
+  {
+    id: "refuse-saturn-rings",
+    query: "What does Alex say Saturn’s rings are made of?",
+    expectRefusal: true,
+    note: "Off-topic; the transcripts do not cover the composition of Saturn's rings.",
+  },
+  {
+    id: "refuse-garby-bin-manufacturer",
+    query: "Which brand of trash and recycling bins did Philip buy for Garby Disposal?",
+    expectRefusal: true,
+    note: "Near-miss: the Garby episode discusses bin costs and financing without naming the manufacturer.",
+  },
+  {
+    id: "refuse-lawyer-call-recording-app",
+    query: "What call-recording app did the entertainment lawyer use to gather questions for his sales video?",
+    expectRefusal: true,
+    note: "Near-miss: Alex advises reusing common sales-call questions in the lawyer's video; the recording app is unspecified.",
+  },
+  {
+    id: "refuse-stylist-calendar-app",
+    query: "Which scheduling app did Ashley use to book styling consultations from the free lookbook funnel?",
+    expectRefusal: true,
+    note: "Near-miss: the funnel includes a lookbook and consultation booking; Ashley's scheduling app is unspecified.",
+  },
+  {
+    id: "refuse-affiliate-leaderboard-vendor",
+    query: "What software did Alex use for the live affiliate leaderboard for his book launch?",
+    expectRefusal: true,
+    note: "Near-miss: the launch video describes the live leaderboard and referral attribution without giving a software vendor.",
   },
 ];
 
