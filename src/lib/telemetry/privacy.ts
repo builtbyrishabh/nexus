@@ -192,6 +192,8 @@ export function sanitizeProperties(
     ...(app.success && app.data.properties),
     ...(specificSchema && parseSdkProperties(specificSchema, properties)),
     ...(event === "$exception" && { $process_person_profile: false }),
+    // PostHog otherwise derives city, postal code and coordinates from the client IP.
+    $geoip_disable: true,
     ...telemetryTags,
   };
   return Object.fromEntries(

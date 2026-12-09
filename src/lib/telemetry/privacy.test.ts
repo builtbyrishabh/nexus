@@ -22,6 +22,7 @@ describe("telemetry privacy", () => {
       token: "phc_test",
       distinct_id: "user-1",
       navigation_type: "navigate",
+      $geoip_disable: true,
     });
     expect(output.properties).not.toHaveProperty("$device_type");
     expect(output.properties).not.toHaveProperty("$prev_pageview_duration");
