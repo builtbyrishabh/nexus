@@ -10,6 +10,10 @@ name: PR screenshots
 # Run it again for a pull request: gh workflow run pr-screenshots.yml -f pr=<number>
 on:
   deployment_status:
+  # Vercel builds only a branch's first preview (vercel.json). When that preview finished before
+  # the pull request opened, its deployment_status run found no pull request, so look it up here.
+  pull_request:
+    types: [opened]
   workflow_dispatch:
     inputs:
       pr:
@@ -25,6 +29,8 @@ jobs:
     # Vercel reports each preview as a GitHub deployment; only a finished one counts.
     if: >-
       github.event_name == 'workflow_dispatch' || (
+        github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository) || (
         github.event.deployment_status.state == 'success' &&
         github.event.deployment.environment == 'Preview' &&
         github.event.deployment_status.creator.login == 'vercel[bot]')
@@ -47,12 +53,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          INPUT_PR: ${{ inputs.pr }}
+          INPUT_PR: ${{ inputs.pr || github.event.pull_request.number }}
           DEPLOY_SHA: ${{ github.event.deployment.sha }}
           DEPLOY_URL: ${{ github.event.deployment_status.environment_url }}
         run: |
           set -euo pipefail
-          if [[ $EVENT == workflow_dispatch ]]; then
+          if [[ $EVENT != deployment_status ]]; then
             pr=$INPUT_PR
             sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .head.sha)
             # The newest finished preview of the pull request's head commit.
@@ -61,7 +67,12 @@ jobs:
               url=$(gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" --jq '[.[] | select(.state == "success")][0].environment_url // ""')
               [[ -z $url ]] || break
             done
-            [[ -n $url ]] || { echo "No finished preview for $sha yet" >&2; exit 1; }
+            if [[ -z $url ]]; then
+              # On open, a preview still building gets its own deployment_status run.
+              [[ $EVENT == pull_request ]] && { echo "No finished preview yet; skipping."; exit 0; }
+              echo "No finished preview for $sha yet" >&2
+              exit 1
+            fi
           else
             sha=$DEPLOY_SHA
             url=$DEPLOY_URL

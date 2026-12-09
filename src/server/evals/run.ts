@@ -1,15 +1,14 @@
 import type { ModelMessage } from "ai";
-import { RequestContext } from "@mastra/core/request-context";
 import pMap from "p-map";
 
 import {
   catalogSearchResultSchema,
-  citationIds,
-  expandCitationIds,
-  hasMalformedCitation,
+  parseCitations,
   toCatalogEvidence,
   type CatalogEvidence,
 } from "~/server/domain/citations";
+import type { SourceLibrary } from "~/server/domain/source-access";
+import { loadSourceLibrary } from "~/server/domain/source-library";
 import { gatewayCost, withRetrievalSpend } from "~/server/evals/cost";
 import { GOLDEN_SET, validateGolden, type GoldenCase } from "~/server/evals/golden";
 import { rankScores, type RankScores } from "~/server/evals/retrieval";
@@ -28,11 +27,8 @@ import {
   type RetrievalSummary,
 } from "~/server/evals/summary";
 import { nexusAgent, NEXUS_MAX_STEPS } from "~/server/mastra";
+import { createNexusRequestContext } from "~/server/mastra/request-context";
 import { ANSWER_TOP_K } from "~/server/mastra/search-tool";
-import {
-  loadSourceLibrary,
-  type NexusRequestContext,
-} from "~/server/domain/source-library";
 import { retrieve } from "~/server/retrieval/retrieve";
 
 const CASE_CONCURRENCY = 3;
@@ -56,31 +52,26 @@ function catalogSearches(toolResults: ToolResult[]): CatalogEvidence[][] {
   });
 }
 
-/** Every marker parses and resolves to evidence the production tool returned. */
+/** Every numbered marker resolves to evidence the production tool returned in this run. */
 export function citationsMatchEvidence(
   answer: string,
   evidence: CatalogEvidence[],
 ): boolean {
-  const evidenceIds = new Set(evidence.map((item) => item.citationId));
-  return (
-    !hasMalformedCitation(answer) &&
-    citationIds(answer).every((id) => evidenceIds.has(id))
-  );
+  const evidenceNumbers = new Set(evidence.map((item) => item.n));
+  return parseCitations(answer).every(({ n }) => evidenceNumbers.has(n));
 }
 
 /** Run one golden case through the registered production agent and its real tool loop. */
 async function runCase(
   testCase: GoldenCase,
-  context: NexusRequestContext,
+  userId: string,
+  library: SourceLibrary,
 ): Promise<CaseResult> {
   const messages: ModelMessage[] = [
     ...(testCase.history ?? []),
     { role: "user", content: testCase.query },
   ];
-  const requestContext = new RequestContext<NexusRequestContext>();
-  requestContext.set("userId", context.userId);
-  requestContext.set("hasSources", context.hasSources);
-  requestContext.set("allowedCreators", context.allowedCreators);
+  const requestContext = createNexusRequestContext(userId, library);
   const startedAt = performance.now();
   const { result: output, retrievalUsd } = await withRetrievalSpend(() =>
     nexusAgent.generate(messages, {
@@ -92,12 +83,8 @@ async function runCase(
 
   const searches = catalogSearches(output.toolResults);
   const evidence = searches.flat();
-  // Read citations from the same text the chat renders.
-  const answer = expandCitationIds(
-    output.text,
-    evidence.map((item) => item.citationId),
-  );
-  const cited = citationIds(answer).length > 0;
+  const answer = output.text;
+  const cited = parseCitations(answer).length > 0;
   const citationsValid =
     citationsMatchEvidence(answer, evidence) &&
     (cited || !!testCase.expectRefusal);
@@ -143,10 +130,6 @@ async function runCase(
   };
 }
 
-async function evalContext(userId: string): Promise<NexusRequestContext> {
-  return { userId, ...(await loadSourceLibrary(userId)) };
-}
-
 export async function runEvalSuite(options: {
   userId: string;
   cases?: GoldenCase[];
@@ -154,9 +137,9 @@ export async function runEvalSuite(options: {
 }): Promise<{ results: CaseResult[]; summary: EvalSummary }> {
   const cases = options.cases ?? GOLDEN_SET;
   validateGolden(cases);
-  const context = await evalContext(options.userId);
+  const library = await loadSourceLibrary(options.userId);
 
-  const results = await pMap(cases, (testCase) => runCase(testCase, context), {
+  const results = await pMap(cases, (testCase) => runCase(testCase, options.userId, library), {
     concurrency: options.concurrency ?? CASE_CONCURRENCY,
   });
   return { results, summary: summarize(results) };
@@ -179,8 +162,6 @@ export async function runRetrievalSuite(options: {
 }> {
   const cases = options.cases ?? GOLDEN_SET;
   validateGolden(cases);
-  const context = await evalContext(options.userId);
-
   const results = await pMap(
     cases.flatMap(({ id, query, expectedEvidence, history }) =>
       expectedEvidence && !history ? [{ id, query, expectedEvidence }] : [],
@@ -188,11 +169,14 @@ export async function runRetrievalSuite(options: {
     async ({ id, query, expectedEvidence }) => {
       const startedAt = performance.now();
       const { result: evidence, retrievalUsd } = await withRetrievalSpend(() =>
-        retrieve(query, { userId: context.userId, topK: ANSWER_TOP_K }),
+        retrieve(query, { userId: options.userId, topK: ANSWER_TOP_K }),
       );
       return {
         id,
-        retrieval: rankScores(evidence.map(toCatalogEvidence), expectedEvidence),
+        retrieval: rankScores(
+          evidence.map((item, index) => toCatalogEvidence(item, index + 1)),
+          expectedEvidence,
+        ),
         costUsd: retrievalUsd,
         latencyMs: performance.now() - startedAt,
       };

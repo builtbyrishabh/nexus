@@ -1,10 +1,10 @@
 "use client";
 
 import { useQueryState } from "nuqs";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 
-import { ChatConversation } from "~/app/_components/chat-conversation";
+import { ChatConversation, loadCitedAnswer } from "~/app/_components/chat-conversation";
 import { PromptBox } from "~/app/_components/prompt-box";
 import { firstCreatorName } from "~/app/_components/source-view";
 import { api } from "~/trpc/react";
@@ -33,8 +33,15 @@ function ChatsHarness() {
   );
   const sourcesQuery = api.imports.sources.useQuery();
 
+  // Fetch the answer renderer alongside the thread's history, not after it.
+  useEffect(() => {
+    if (activeId) void loadCitedAnswer().catch(() => undefined);
+  }, [activeId]);
+
   function startChat(text: string) {
     const threadId = draftThreadId;
+    // A freshly minted thread has no history, so skip fetching it.
+    utils.chats.messages.setData({ threadId }, []);
     // Set the seed synchronously, before the `?id=` flip, so the conversation renders with it on
     // the first frame — no gap.
     setCommittedSeed({ threadId, text });
@@ -118,6 +125,7 @@ function ChatsHarness() {
       threadId={activeId}
       initialMessages={messagesQuery.data ?? []}
       seed={seedForActive}
+      onSeedSent={() => setCommittedSeed(null)}
     />
   );
 }

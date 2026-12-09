@@ -24,13 +24,14 @@ export function mapRanking(
  * positional sums, so they can say "nothing here is about that". When even the best candidate is
  * below the floor the whole ranking is dropped, and the agent can reformulate or decline.
  *
- * The floor only removes clearly off-topic evidence. A near-miss about a covered episode can score
- * 0.75, so the agent's instructions decide whether the evidence answers the question. Calibrated
- * on cohere/rerank-v3.5 with agent-written queries (2026-12-06, 48 videos): off-topic queries top
- * out at 0.28, while rewordings of one answerable question range from 0.28 to 0.56.
+ * The floor only removes clearly off-topic evidence. Near-misses about a covered episode score
+ * inside the answerable range, so the agent's instructions decide whether the evidence answers the
+ * question. Calibrated on cohere/rerank-v5-fast with user and agent-style phrasings of the golden
+ * set (2026-12-09, 47 videos, 103 queries): off-topic queries top out at 0.16, the weakest
+ * answerable query that found its evidence scores 0.27, and near-misses reach 0.45.
  * Recalibrate if RERANK_MODEL changes.
  */
-export const MIN_RERANK_SCORE = 0.3;
+export const MIN_RERANK_SCORE = 0.2;
 
 export function aboveFloor(
   ranked: RankedId[],

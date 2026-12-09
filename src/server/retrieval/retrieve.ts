@@ -46,22 +46,32 @@ async function denseSearch(
   userId: string,
   creatorHandle?: string,
 ): Promise<string[]> {
-  const rows = (await db.execute(sql`
-    SELECT c.id AS id
-    FROM ${chunk} c
-    LEFT JOIN ${userSource} us
-      ON us.source_id = c.source_id AND us.user_id = ${userId}
-    JOIN ${source} s ON s.id = c.source_id
-    WHERE (
-      us.user_id IS NOT NULL
-      OR s.user_id = ${userId}
-      OR s.creator_handle = ${PUBLIC_CREATOR_HANDLE}
-    )
-      ${creatorHandle ? sql`AND s.creator_handle = ${creatorHandle}` : sql``}
-    ORDER BY c.embedding <=> ${qvec}::vector
-    LIMIT ${CANDIDATE_K}
-  `)) as unknown as { id: string }[];
-  return rows.map((r) => r.id);
+  return db.transaction(async (tx) => {
+    // Keep scanning HNSW past inaccessible chunks, in exact distance order (RRF is rank-based);
+    // ef_search 100 recovered top-20 neighbours the default 40 missed. `true` makes both settings
+    // transaction-local, so they never leak to other pooled clients.
+    await tx.execute(sql`
+      SELECT
+        set_config('hnsw.iterative_scan', 'strict_order', true),
+        set_config('hnsw.ef_search', '100', true)
+    `);
+    const rows = await tx.execute<{ id: string }>(sql`
+      SELECT c.id AS id
+      FROM ${chunk} c
+      LEFT JOIN ${userSource} us
+        ON us.source_id = c.source_id AND us.user_id = ${userId}
+      JOIN ${source} s ON s.id = c.source_id
+      WHERE (
+        us.user_id IS NOT NULL
+        OR s.user_id = ${userId}
+        OR s.creator_handle = ${PUBLIC_CREATOR_HANDLE}
+      )
+        ${creatorHandle ? sql`AND s.creator_handle = ${creatorHandle}` : sql``}
+      ORDER BY c.embedding <=> ${qvec}::vector
+      LIMIT ${CANDIDATE_K}
+    `);
+    return rows.map((r) => r.id);
+  });
 }
 
 /**

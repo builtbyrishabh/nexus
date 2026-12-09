@@ -3,11 +3,9 @@ import "~/styles/globals.css";
 import { ClerkProvider } from "@clerk/nextjs";
 import { type Metadata } from "next";
 import { Geist } from "next/font/google";
-import { NuqsAdapter } from "nuqs/adapters/next/app";
+import { headers } from "next/headers";
 
 import { ThemeProvider } from "~/app/_components/theme-provider";
-import { TooltipProvider } from "~/components/ui/tooltip";
-import { TRPCReactProvider } from "~/trpc/react";
 
 export const metadata: Metadata = {
   title: {
@@ -31,20 +29,16 @@ const geist = Geist({
   variable: "--font-geist-sans",
 });
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
+
   return (
-    <ClerkProvider>
+    <ClerkProvider dynamic>
       <html lang="en" className={geist.variable} suppressHydrationWarning>
         <body className="bg-background text-foreground antialiased">
-          <ThemeProvider>
-            <TooltipProvider>
-              <TRPCReactProvider>
-                <NuqsAdapter>{children}</NuqsAdapter>
-              </TRPCReactProvider>
-            </TooltipProvider>
-          </ThemeProvider>
+          <ThemeProvider nonce={nonce}>{children}</ThemeProvider>
         </body>
       </html>
     </ClerkProvider>

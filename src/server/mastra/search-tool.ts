@@ -5,7 +5,7 @@ import {
   catalogSearchResultSchema,
   toCatalogEvidence,
 } from "~/server/domain/citations";
-import { nexusRequestContextSchema } from "~/server/domain/source-library";
+import { nexusRequestContextSchema } from "~/server/mastra/request-context";
 import { retrieve } from "~/server/retrieval/retrieve";
 
 /** How much evidence one answer reads. The one retrieval knob, shared across every caller. */
@@ -39,6 +39,17 @@ export const searchCreatorCatalog = createTool({
   inputSchema,
   outputSchema: catalogSearchResultSchema,
   requestContextSchema: nexusRequestContextSchema,
+  toModelOutput: ({ evidence, message }) => ({
+    type: "text",
+    value: evidence.length
+      ? evidence
+          .map(({ n, title, author, timestamp, text }) => {
+            const details = [author, timestamp].filter(Boolean).join(", ");
+            return `[${n}] ${title}${details ? ` — ${details}` : ""}\n${text}`;
+          })
+          .join("\n\n")
+      : (message ?? "No matching evidence was found."),
+  }),
   execute: async ({ query, creatorHandle }, { requestContext }) => {
     const userId = requestContext.get("userId");
     const hasSources = requestContext.get("hasSources");
@@ -67,6 +78,9 @@ export const searchCreatorCatalog = createTool({
       topK: ANSWER_TOP_K,
     });
 
-    return { evidence: evidence.map(toCatalogEvidence) };
+    const first = requestContext.get("citationCounter").reserve(evidence.length);
+    return {
+      evidence: evidence.map((item, index) => toCatalogEvidence(item, first + index)),
+    };
   },
 });
