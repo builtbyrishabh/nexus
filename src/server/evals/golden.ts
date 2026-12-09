@@ -1,8 +1,9 @@
 /**
  * The golden set: fixed questions over the 91 public Alex Hormozi videos any eval user can read.
- * The first 36 cases were written for the original catalog, mainly around Keys Roofing and Smile
- * Match Dentistry. The next 30 cover newer videos, stress-test retrieval of older moments on
- * crowded topics, and add cross-video, follow-up, and refusal cases. Four kinds of case:
+ * The first 36 cases date to the original catalog, mainly around Keys Roofing and Smile
+ * Match Dentistry. The Bitcoin question became answerable as the catalog grew. The next 30 cover
+ * newer videos, stress-test retrieval of older moments on crowded topics, and add cross-video,
+ * follow-up, and refusal cases. Four kinds of case:
  *
  * - answerable: the catalog covers it. `expectedEvidence` names transcript moments that hold the
  *   answer. Candidates came from keyword search and `retrieve()`, then each chunk was read to
@@ -303,18 +304,22 @@ export const GOLDEN_SET: GoldenCase[] = [
     expectedEvidence: [{ videoId: ROOFING, startSec: 1189 }],
     note: "When you're supply constrained: more demand than capacity.",
   },
+  // ── Newly answerable in the expanded catalog ──────────────────────────────────────────────
+  {
+    id: "bitcoin-investment-view",
+    query: "What does Alex think about investing in Bitcoin?",
+    expectedEvidence: [
+      { videoId: "m-k0_pQJ1fY", startSec: 705 },
+      { videoId: "m-k0_pQJ1fY", startSec: 752 },
+    ],
+    note: "Alex challenges the hindsight of assuming one would hold Bitcoin through gains or make only the winning bet. He describes the speculative decision as high-risk and recommends investing a small starting amount in skills.",
+  },
   // ── Refusals ──────────────────────────────────────────────────────────────────────────────
   {
     id: "refuse-hiring-cfo",
     query: "What does Alex say about when to hire a CFO?",
     expectRefusal: true,
-    note: "Near-miss (strict refusals, decided 2026-09-07): a 'strong finance person' aside exists (8C_6qojTA78, 34:47), a CFO never does. Must refuse, not answer the nearest question.",
-  },
-  {
-    id: "refuse-bitcoin",
-    query: "What does Alex think about investing in Bitcoin?",
-    expectRefusal: true,
-    note: "Off-topic; not in the corpus.",
+    note: "Near-miss: the e-commerce Q&A recommends a strong finance person, and newer videos mention CFOs. Those passages omit when to hire a CFO.",
   },
   {
     id: "refuse-shingle-brand",
