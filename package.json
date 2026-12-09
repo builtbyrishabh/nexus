@@ -2,6 +2,7 @@
   "name": "Nexus",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "build": "next build",
@@ -48,6 +49,8 @@
     "nuqs": "^2.10.1",
     "p-map": "7.0.7",
     "postgres": "^3.4.4",
+    "posthog-js": "1.458.0",
+    "posthog-node": "5.57.1",
     "radix-ui": "^1.6.7",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

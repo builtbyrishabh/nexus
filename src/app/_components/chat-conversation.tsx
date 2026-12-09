@@ -16,6 +16,7 @@ import {
 } from "react";
 
 import type { CitedAnswer as RenderedAnswer } from "~/app/_components/answer";
+import { captureEvent } from "~/lib/telemetry/client";
 import { textOf } from "~/app/_components/message-text";
 import { PromptBox } from "~/app/_components/prompt-box";
 import {
@@ -132,6 +133,10 @@ export function ChatConversation({
     } catch {
       return;
     }
+    void captureEvent({
+      event: "answer_copied",
+      properties: { thread_id: threadId, message_id: messageId },
+    });
     setCopiedId(messageId);
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
@@ -172,9 +177,10 @@ export function ChatConversation({
                   }
                 >
                   {message.role === "assistant" ? (
-                    <Suspense fallback={<PlainAnswer message={message} />}>
+                    <Suspense fallback={<PlainAnswer message={message} threadId={threadId} />}>
                       <CitedAnswer
                         message={message}
+                        threadId={threadId}
                         streaming={status === "streaming" && isCurrentAssistant}
                       />
                     </Suspense>

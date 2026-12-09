@@ -16,6 +16,7 @@ import { defaultRemarkPlugins } from "streamdown";
 
 import { textOf } from "~/app/_components/message-text";
 import { MessageResponse } from "~/components/ai-elements/message-response";
+import { captureEvent } from "~/lib/telemetry/client";
 import { isSecureYouTubeVideoUrl } from "~/lib/youtube-url";
 import {
   catalogSearchResultSchema,
@@ -273,14 +274,30 @@ export function SourceDetail({
 /** One assistant answer with its cited-only footer and on-demand source detail. */
 export const CitedAnswer = memo(function CitedAnswer({
   message,
+  threadId,
   streaming = false,
 }: {
   message: UIMessage;
+  threadId: string;
   /** The answer is still arriving: repair its unfinished Markdown and hold back the sources. */
   streaming?: boolean;
 }) {
   const [selectedSource, setSelectedSource] =
     useState<CatalogEvidence | null>(null);
+  function openSource(
+    citation: CatalogEvidence,
+    placement: "inline" | "sources",
+  ) {
+    setSelectedSource(citation);
+    void captureEvent({
+      event: "citation_opened",
+      properties: {
+        thread_id: threadId,
+        message_id: message.id,
+        placement,
+      },
+    });
+  }
   const text = textOf(message);
   const citations = citationRegistry(message);
   const { numbers } = parseCitations(text);
@@ -292,12 +309,12 @@ export const CitedAnswer = memo(function CitedAnswer({
         numbers={numbers}
         citations={citations}
         streaming={streaming}
-        onCitationClick={setSelectedSource}
+        onCitationClick={(citation) => openSource(citation, "inline")}
       />
       {!streaming && (
         <SourcesFooter
           sources={citedSources(numbers, citations)}
-          onSourceClick={setSelectedSource}
+          onSourceClick={(citation) => openSource(citation, "sources")}
         />
       )}
       {selectedSource && (

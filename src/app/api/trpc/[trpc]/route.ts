@@ -1,3 +1,6 @@
+import { after } from "next/server";
+import { getHTTPStatusCodeFromError } from "@trpc/server/http";
+import { captureException } from "~/server/telemetry";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { type NextRequest } from "next/server";
 
@@ -21,14 +24,22 @@ const handler = (req: NextRequest) =>
     req,
     router: appRouter,
     createContext: () => createContext(req),
-    onError:
-      env.NODE_ENV === "development"
-        ? ({ path, error }) => {
-            console.error(
-              `❌ tRPC failed on ${path ?? "<no-path>"}: ${error.message}`
-            );
-          }
-        : undefined,
+    onError: ({ error, ctx, path }) => {
+      if (env.NODE_ENV === "development") {
+        console.error(
+          `❌ tRPC failed on ${path ?? "<no-path>"}: ${error.message}`,
+        );
+      }
+      if (getHTTPStatusCodeFromError(error) >= 500) {
+        after(() =>
+          captureException(
+            error,
+            { source: "trpc", code: "trpc_failed" },
+            ctx?.userId ?? undefined,
+          ),
+        );
+      }
+    },
   });
 
 export { handler as GET, handler as POST };

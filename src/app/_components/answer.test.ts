@@ -127,6 +127,7 @@ describe("AnswerText", () => {
           { evidence: [citation] },
           "Single `[1]` and double ``a ` [1]``.\n\n~~~text\n[1]\n~~~",
         ),
+        threadId: "thread-1",
       }),
     );
 
@@ -251,6 +252,7 @@ describe("AnswerText", () => {
     const html = renderToStaticMarkup(
       createElement(CitedAnswer, {
         message: assistantMessage("done", { evidence: [citation] }, "Example `[1]"),
+        threadId: "thread-1",
       }),
     );
 
@@ -439,6 +441,7 @@ describe("CitedAnswer", () => {
   it("shows cited sources below a completed answer", () => {
     const html = renderToStaticMarkup(
       createElement(CitedAnswer, {
+        threadId: "thread-1",
         message: assistantMessage(
           "grounded",
           { evidence: [citation, { ...citation, n: 2 }] },
@@ -454,6 +457,7 @@ describe("CitedAnswer", () => {
   it("keeps inline citations active while hiding the footer during streaming", () => {
     const html = renderToStaticMarkup(
       createElement(CitedAnswer, {
+        threadId: "thread-1",
         message: assistantMessage(
           "streaming",
           { evidence: [citation] },
