@@ -7,7 +7,7 @@
     with citations that deep-link to the exact moment each claim came from.
   </p>
   <p>
-    <a href="https://nexus-ten-teal.vercel.app"><strong>Live demo</strong></a>
+    <a href="https://nexus.rishabhjadoun.com"><strong>Live demo</strong></a>
     ·
     <a href="docs/ARCHITECTURE.md">Architecture</a>
     ·
