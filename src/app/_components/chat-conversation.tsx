@@ -178,9 +178,10 @@ export function ChatConversation({
                   }
                 >
                   {message.role === "assistant" ? (
-                    <Suspense fallback={<PlainAnswer message={message} />}>
+                    <Suspense fallback={<PlainAnswer message={message} threadId={threadId} />}>
                       <CitedAnswer
                         message={message}
+                        threadId={threadId}
                         showSources={status !== "streaming" || !isCurrentAssistant}
                       />
                     </Suspense>

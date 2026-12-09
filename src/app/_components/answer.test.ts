@@ -359,6 +359,7 @@ describe("CitedAnswer", () => {
   it("shows cited sources below a completed answer", () => {
     const html = renderToStaticMarkup(
       createElement(CitedAnswer, {
+        threadId: "thread-1",
         message: assistantMessage(
           "grounded",
           { evidence: [citation, { ...citation, n: 2 }] },
@@ -374,6 +375,7 @@ describe("CitedAnswer", () => {
   it("keeps inline citations active while hiding the footer during streaming", () => {
     const html = renderToStaticMarkup(
       createElement(CitedAnswer, {
+        threadId: "thread-1",
         message: assistantMessage(
           "streaming",
           { evidence: [citation] },

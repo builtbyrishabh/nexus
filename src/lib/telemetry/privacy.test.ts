@@ -7,13 +7,13 @@ const sentinel = "PRIVATE_PROMPT_SENTINEL";
 const url = `https://user:password@example.com/chats?q=${sentinel}#${sentinel}`;
 
 describe("telemetry privacy", () => {
-  it("removes credentials, queries and fragments at every depth and on both envelopes", () => {
+  it("scrubs allowed URLs recursively and drops unknown keys and all person properties", () => {
     const output = sanitizeEvent({
       event: "$web_vitals",
       properties: {
         $current_url: url,
         $referrer: `https://example.com/sign-in?redirect_url=${encodeURIComponent(url)}`,
-        $web_vitals_LCP_event: { url, metrics: [{ source: url }] },
+        $web_vitals_LCP_event: { navigationURL: url, $current_url: url, unknown: sentinel },
         $set: { landing: url },
         $set_once: { first: url },
         relative: `/chats?q=${sentinel}#${sentinel}`,
@@ -25,9 +25,53 @@ describe("telemetry privacy", () => {
     expect(serialized).not.toContain(sentinel);
     expect(serialized).not.toContain("password");
     expect(output.properties.$current_url).toBe("https://example.com/chats");
-    expect(output.$set?.current).toBe("https://example.com/chats");
-    expect(output.$set_once?.first).toBe("https://example.com/chats");
+    expect(output.properties.$web_vitals_LCP_event).toEqual({
+      navigationURL: "https://example.com/chats",
+      $current_url: "https://example.com/chats",
+    });
+    expect(output.properties).not.toHaveProperty("relative");
+    expect(output.properties).not.toHaveProperty("$set");
+    expect(output.properties).not.toHaveProperty("$set_once");
+    expect(output.$set).toBeUndefined();
+    expect(output.$set_once).toBeUndefined();
   });
+
+  it.each(["$pageview", "$pageleave", "$web_vitals", "$identify", "answer_copied", "unexpected"])(
+    "drops campaign, search, initial and unknown properties from %s",
+    (event) => {
+      const output = sanitizeEvent({
+        event,
+        properties: {
+          token: "phc_test",
+          distinct_id: "user-1",
+          $device_id: "device-1",
+          thread_id: "thread-1",
+          message_id: "message-1",
+          utm_term: sentinel,
+          $session_entry_utm_term: sentinel,
+          ph_keyword: sentinel,
+          $session_entry_ph_keyword: sentinel,
+          $search_engine: sentinel,
+          $initial_referrer: sentinel,
+          unknown: sentinel,
+          $set: { prompt: sentinel },
+          $set_once: { prompt: sentinel },
+        },
+        $set: { prompt: sentinel },
+        $set_once: { prompt: sentinel },
+      });
+      expect(JSON.stringify(output)).not.toContain(sentinel);
+      expect(output.properties).toMatchObject({
+        token: "phc_test", distinct_id: "user-1", $device_id: "device-1",
+      });
+      if (event === "answer_copied") {
+        expect(output.properties).toMatchObject({ thread_id: "thread-1", message_id: "message-1" });
+      } else {
+        expect(output.properties).not.toHaveProperty("thread_id");
+        expect(output.properties).not.toHaveProperty("message_id");
+      }
+    },
+  );
 
   it("keeps exception types and frames while dropping all messages, values and source context", () => {
     const output = sanitizeEvent({

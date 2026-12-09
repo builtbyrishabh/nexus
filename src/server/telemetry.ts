@@ -34,7 +34,7 @@ export async function captureEvent(
       properties: { ...parsed.data.properties, $process_person_profile: false },
     });
   } catch {
-    // Observability must never change application behavior or trigger a workflow retry.
+    // Delivery failures must not escape into application handling or trigger a workflow retry.
   }
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useAuth } from "@clerk/nextjs";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 
 import { env } from "~/env";
 import { getPostHog } from "~/lib/telemetry/client";
@@ -9,7 +9,6 @@ import { getPostHog } from "~/lib/telemetry/client";
 /** Clerk owns identity; clear the previous account before identifying another one. */
 export function AnalyticsIdentity() {
   const { isLoaded, userId } = useAuth();
-  const previousId = useRef<string | null>(null);
 
   useEffect(() => {
     if (!env.NEXT_PUBLIC_POSTHOG_KEY || !isLoaded) return;
@@ -17,11 +16,10 @@ export function AnalyticsIdentity() {
     void getPostHog()
       .then((posthog) => {
         if (!posthog || cancelled) return;
-        const nextId = userId ?? null;
-        if (previousId.current === nextId) return;
-        if (previousId.current) posthog.reset();
-        if (nextId) posthog.identify(nextId);
-        previousId.current = nextId;
+        const identified = posthog.get_property("$user_state") === "identified";
+        if (identified && posthog.get_distinct_id() === userId) return;
+        if (identified) posthog.reset();
+        if (userId) posthog.identify(userId);
       })
       .catch(() => undefined);
     return () => {

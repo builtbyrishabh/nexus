@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { Button } from "~/components/ui/button";
 import { captureRenderError } from "~/lib/telemetry/client";
@@ -15,6 +15,11 @@ export function ErrorRecovery({
   reset: () => void;
   source: "error_boundary" | "global_error_boundary";
 }) {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    headingRef.current?.focus();
+  }, []);
+
   useEffect(() => {
     void captureRenderError(error, source);
   }, [error, source]);
@@ -25,7 +30,11 @@ export function ErrorRecovery({
         <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-primary">
           Nexus
         </p>
-        <h1 className="text-balance text-2xl font-semibold tracking-tight">
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          className="text-balance text-2xl font-semibold tracking-tight"
+        >
           Something went wrong
         </h1>
         <p className="mt-3 text-pretty text-sm leading-6 text-muted-foreground">

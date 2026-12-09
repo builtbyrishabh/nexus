@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { telemetryEventSchema } from "~/lib/telemetry/events";
+
 export const telemetryTags = {
   ...(process.env.NEXT_PUBLIC_VERCEL_ENV && {
     environment: process.env.NEXT_PUBLIC_VERCEL_ENV,
@@ -30,12 +32,77 @@ const exceptionSchema = z.object({
     })
     .optional(),
 });
-const exceptionPropertiesSchema = z.object({
-  // Transport identity is necessary for ingestion; it contains no profile or request data.
+// posthog-js 1.458.0: getEventProperties, _calculateEventProperties and PageViewManager.
+// Shared with posthog-node; campaign, search, initial and person properties are never allowed.
+const sdkPropertiesSchema = z.object({
   token: z.string().optional(),
   distinct_id: z.string().optional(),
+  $device_id: z.string().optional(),
   $session_id: z.string().optional(),
   $window_id: z.string().optional(),
+  $pageview_id: z.string().optional(),
+  $insert_id: z.string().optional(),
+  $lib: z.string().optional(),
+  $lib_version: z.string().optional(),
+  $current_url: z.string().optional(),
+  $pathname: z.string().optional(),
+  $host: z.string().optional(),
+  $referring_domain: z.string().optional(),
+  $browser: z.string().optional(),
+  $browser_version: z.number().nullish(),
+  $os: z.string().optional(),
+  $os_version: z.string().optional(),
+  $device_type: z.string().optional(),
+  $screen_height: z.number().optional(),
+  $screen_width: z.number().optional(),
+  $viewport_height: z.number().optional(),
+  $viewport_width: z.number().optional(),
+  $process_person_profile: z.boolean().optional(),
+  $is_identified: z.boolean().optional(),
+});
+const pagePropertiesSchema = z.object({
+  navigation_type: z.string().optional(),
+  $prev_pageview_id: z.string().optional(),
+  $prev_pageview_pathname: z.string().optional(),
+  $prev_pageview_duration: z.number().optional(),
+  $prev_pageview_last_scroll: z.number().optional(),
+  $prev_pageview_last_scroll_percentage: z.number().optional(),
+  $prev_pageview_max_scroll: z.number().optional(),
+  $prev_pageview_max_scroll_percentage: z.number().optional(),
+  $prev_pageview_last_content: z.number().optional(),
+  $prev_pageview_last_content_percentage: z.number().optional(),
+  $prev_pageview_max_content: z.number().optional(),
+  $prev_pageview_max_content_percentage: z.number().optional(),
+});
+// @posthog/browser-common 0.16.0 emits CLS, FCP, INP and LCP. Attribution is disabled.
+const metricSchema = z.object({
+  name: z.enum(["CLS", "FCP", "INP", "LCP"]).optional(),
+  value: z.number().optional(),
+  delta: z.number().optional(),
+  rating: z.enum(["good", "needs-improvement", "poor"]).optional(),
+  id: z.string().optional(),
+  navigationType: z.string().optional(),
+  navigationId: z.union([z.string(), z.number()]).optional(),
+  navigationURL: z.string().optional(),
+  $current_url: z.string().optional(),
+  timestamp: z.number().optional(),
+  $session_id: z.string().optional(),
+  $window_id: z.string().optional(),
+});
+const webVitalsPropertiesSchema = z.object({
+  $web_vitals_CLS_event: metricSchema.optional(),
+  $web_vitals_CLS_value: z.number().optional(),
+  $web_vitals_FCP_event: metricSchema.optional(),
+  $web_vitals_FCP_value: z.number().optional(),
+  $web_vitals_INP_event: metricSchema.optional(),
+  $web_vitals_INP_value: z.number().optional(),
+  $web_vitals_LCP_event: metricSchema.optional(),
+  $web_vitals_LCP_value: z.number().optional(),
+});
+const identifyPropertiesSchema = z.object({
+  $anon_distinct_id: z.string().optional(),
+});
+const exceptionPropertiesSchema = z.object({
   $exception_list: z.array(exceptionSchema).optional(),
   source: z
     .enum([
@@ -58,8 +125,15 @@ const exceptionPropertiesSchema = z.object({
     .default("unhandled_exception"),
   digest: z.string().optional(),
 });
+const sdkEventSchemas = new Map<string, z.ZodObject>([
+  ["$pageview", pagePropertiesSchema],
+  ["$pageleave", pagePropertiesSchema],
+  ["$web_vitals", webVitalsPropertiesSchema],
+  ["$identify", identifyPropertiesSchema],
+  ["$exception", exceptionPropertiesSchema],
+]);
 
-/** Sanitize URL values at every depth, including metric payloads and person properties. */
+/** Remove credentials, queries and fragments from allowed URL values at every depth. */
 function scrubValue(value: unknown): unknown {
   if (typeof value === "string") {
     try {
@@ -89,23 +163,27 @@ function scrubValue(value: unknown): unknown {
   return value;
 }
 
-/** Exception payloads fail closed; all other event properties receive recursive URL scrubbing. */
+/** Fail closed on every event: schema-owned app properties plus explicit SDK analytics fields. */
 export function sanitizeProperties(
   event: string,
   properties: Record<string, unknown>,
 ): Record<string, unknown> {
-  const allowed =
-    event === "$exception"
-      ? exceptionPropertiesSchema.safeParse(properties)
-      : undefined;
-  const input = allowed ? (allowed.success ? allowed.data : {}) : properties;
-  return Object.fromEntries([
-    ...Object.entries(input).map(([key, value]) => [key, scrubValue(value)]),
-    ...Object.entries(telemetryTags),
-  ]);
+  const sdk = sdkPropertiesSchema.safeParse(properties);
+  const app = telemetryEventSchema.safeParse({ event, properties });
+  const specific = sdkEventSchemas.get(event)?.safeParse(properties);
+  const input = {
+    ...(sdk.success && sdk.data),
+    ...(app.success && app.data.properties),
+    ...(specific?.success && specific.data),
+    ...(event === "$exception" && { $process_person_profile: false }),
+    ...telemetryTags,
+  };
+  return Object.fromEntries(
+    Object.entries(input).map(([key, value]) => [key, scrubValue(value)]),
+  );
 }
 
-/** Both SDK hooks also expose person properties on the event envelope. */
+/** Both SDK hooks expose person properties in properties and on the event envelope. Drop both. */
 export function sanitizeEvent<
   T extends {
     event: string;
@@ -114,19 +192,11 @@ export function sanitizeEvent<
     $set_once?: Record<string, unknown>;
   },
 >(event: T) {
+  const { properties, $set, $set_once, ...envelope } = event;
   return {
-    ...event,
-    properties: {
-      ...sanitizeProperties(event.event, event.properties ?? {}),
-      ...(event.event === "$exception" && { $process_person_profile: false }),
-    },
-    $set:
-      event.event === "$exception"
-        ? undefined
-        : event.$set && sanitizeProperties("$set", event.$set),
-    $set_once:
-      event.event === "$exception"
-        ? undefined
-        : event.$set_once && sanitizeProperties("$set_once", event.$set_once),
+    ...envelope,
+    properties: sanitizeProperties(event.event, properties ?? {}),
+    $set: undefined,
+    $set_once: undefined,
   };
 }
