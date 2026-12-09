@@ -276,7 +276,7 @@ export const CitedAnswer = memo(function CitedAnswer({
   streaming = false,
 }: {
   message: UIMessage;
-  /** The answer is still arriving: repair its unfinished Markdown and hold back the sources. */
+  /** The answer is still arriving: render it as a stream and hold back the sources. */
   streaming?: boolean;
 }) {
   const [selectedSource, setSelectedSource] =
@@ -404,7 +404,7 @@ export function AnswerText({
       <MessageResponse
         className="min-w-0 [overflow-wrap:anywhere] text-[0.975rem] leading-7 [&_[data-streamdown=table]]:max-w-full"
         components={answerComponents}
-        parseIncompleteMarkdown={streaming}
+        mode={streaming ? "streaming" : "static"}
         remarkPlugins={remarkPlugins}
         remend={remend}
       >
