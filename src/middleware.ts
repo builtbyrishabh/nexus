@@ -18,7 +18,7 @@ export default clerkMiddleware(
   async (auth, req) => {
     if ((await auth()).userId) {
       // Signing in ends the guest identity, so a signed-in user's API call with an expired session
-      // token gets a 401 and retries instead of silently becoming a guest.
+      // token fails with a 401 instead of silently becoming a guest.
       if (!req.cookies.has(GUEST_COOKIE)) return;
       const res = NextResponse.next();
       res.cookies.delete(GUEST_COOKIE);
