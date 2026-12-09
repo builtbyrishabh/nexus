@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import { MessageResponse } from "~/components/ai-elements/message";
+import { isSecureYouTubeVideoUrl } from "~/lib/youtube-url";
 import {
   catalogSearchResultSchema,
   mapCitations,
@@ -257,14 +258,16 @@ export function SourceDetail({
             </>
           )}
 
-          <a
-            href={citation.url}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-6 flex min-h-11 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground no-underline"
-          >
-            Watch on YouTube{citation.timestamp ? ` at ${citation.timestamp}` : ""} ↗
-          </a>
+          {isSecureYouTubeVideoUrl(citation.url) && (
+            <a
+              href={citation.url}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-6 flex min-h-11 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground no-underline"
+            >
+              Watch on YouTube{citation.timestamp ? ` at ${citation.timestamp}` : ""} ↗
+            </a>
+          )}
         </div>
       </aside>
     </dialog>
@@ -317,8 +320,6 @@ const partialCitationRemend = { links: false, images: false };
 function AnswerLink({
   href,
   children,
-  node: _node,
-  ...props
 }: ComponentProps<"a"> & { node?: unknown }) {
   const context = useContext(CitationContext);
   if (context && href?.startsWith(CITATION_PREFIX)) {
@@ -339,11 +340,7 @@ function AnswerLink({
     }
   }
 
-  return (
-    <a href={href} target="_blank" rel="noreferrer" {...props}>
-      {children}
-    </a>
-  );
+  return children;
 }
 
 const answerComponents = { a: AnswerLink };
