@@ -37,10 +37,11 @@ import { api } from "~/trpc/react";
 export const loadCitedAnswer = () => import("~/app/_components/answer");
 
 // Answers render through Streamdown, so they load in their own chunk instead of with the page.
-// A failed download leaves answers readable as plain text rather than crashing the conversation.
+// React keeps whatever this resolves to for the session, so a transient failure gets one retry;
+// after that, answers stay readable as plain text rather than crashing the conversation.
 type CitedAnswerProps = ComponentProps<typeof RenderedAnswer>;
 const CitedAnswer = lazy<ComponentType<CitedAnswerProps>>(() =>
-  loadCitedAnswer().then(
+  loadCitedAnswer().catch(loadCitedAnswer).then(
     (module) => ({ default: module.CitedAnswer }),
     () => ({ default: PlainAnswer }),
   ),
