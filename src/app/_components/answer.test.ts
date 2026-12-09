@@ -21,7 +21,7 @@ const citation = {
   context: "Generated context",
   title: "Example video",
   author: "Creator Name",
-  url: "https://youtu.be/abc?t=65",
+  url: "https://youtu.be/UF8uR6Z6KLc?t=65",
   startSec: 65,
   timestamp: "1:05",
 };
@@ -125,7 +125,7 @@ describe("AnswerText", () => {
     expect(html).toContain('aria-label="Open source 1"');
     expect(html).toContain(">1</button>");
     expect(html).not.toContain("chunk-1");
-    expect(html).not.toContain('href="https://youtu.be/abc?t=65"');
+    expect(html).not.toContain('href="https://youtu.be/UF8uR6Z6KLc?t=65"');
   });
 
   it("renders bare and grouped evidence IDs the model writes without cite:", () => {
@@ -159,6 +159,18 @@ describe("AnswerText", () => {
     expect(html).toContain("Unsupported marker.");
     expect(html).not.toContain("[cite:missing]");
     expect(html).not.toContain("<a");
+  });
+
+  it("renders model-supplied link labels as ordinary text", () => {
+    const html = renderToStaticMarkup(
+      createElement(AnswerText, {
+        text: "Try [this resource](https://example.com/) for more.",
+        citations: new Map(),
+      }),
+    );
+
+    expect(html).toContain("this resource");
+    expect(html).not.toContain("href=");
   });
 });
 
@@ -209,7 +221,7 @@ describe("groupCitedSources", () => {
     const sameVideoLater = {
       ...citation,
       citationId: "chunk-3",
-      url: "https://youtu.be/abc?t=144",
+      url: "https://youtu.be/UF8uR6Z6KLc?t=144",
       startSec: 144,
       timestamp: "2:24",
     };
@@ -238,7 +250,7 @@ describe("SourcesFooter", () => {
     const later = {
       ...citation,
       citationId: "chunk-later",
-      url: "https://youtu.be/abc?t=144",
+      url: "https://youtu.be/UF8uR6Z6KLc?t=144",
       startSec: 144,
       timestamp: "2:24",
     };
@@ -256,7 +268,7 @@ describe("SourcesFooter", () => {
     expect(html).toContain("flex-wrap");
     expect(html).toContain('aria-label="Open Example video at 1:05"');
     expect(html).toContain('aria-label="Open Example video at 2:24"');
-    expect(html).not.toContain('href="https://youtu.be/abc?t=65"');
+    expect(html).not.toContain('href="https://youtu.be/UF8uR6Z6KLc?t=65"');
   });
 });
 
@@ -270,7 +282,7 @@ describe("SourceDetail", () => {
     expect(html).toContain("Exact transcript text");
     expect(html).toContain("Generated context · not a quote");
     expect(html).toContain("Generated context");
-    expect(html).toContain('href="https://youtu.be/abc?t=65"');
+    expect(html).toContain('href="https://youtu.be/UF8uR6Z6KLc?t=65"');
     expect(html).toContain("<dialog");
   });
 
@@ -292,14 +304,26 @@ describe("SourceDetail", () => {
       createElement(SourceDetail, {
         citation: {
           ...untimedCitation,
-          url: "https://example.com/source",
+          url: "https://www.youtube.com/watch?v=UF8uR6Z6KLc",
         },
       }),
     );
 
-    expect(html).toContain('href="https://example.com/source"');
+    expect(html).toContain('href="https://www.youtube.com/watch?v=UF8uR6Z6KLc"');
     expect(html).toContain("Watch on YouTube");
     expect(html).not.toContain("Watch on YouTube at");
+  });
+
+  it.each([
+    "javascript:void(0)",
+    "http://www.youtube.com/watch?v=UF8uR6Z6KLc",
+    "https://www.youtube.com.example.org/watch?v=UF8uR6Z6KLc",
+    "https://www.youtube.com/redirect?q=https://example.org/",
+  ])("shows the citation excerpt without linking unsupported URLs", (url) => {
+    const html = renderToStaticMarkup(createElement(SourceDetail, { citation: { ...citation, url } }));
+
+    expect(html).toContain(citation.rawText);
+    expect(html).not.toContain("href=");
   });
 });
 

@@ -6,6 +6,12 @@ import type { UIMessage } from "ai";
 
 import { nexusMemory } from "~/server/mastra";
 
+// Mastra upserts messages by ID alone. Scope client IDs to the owning user's thread so one user's
+// ID can never overwrite another's message, while a retried message still replaces its own copy.
+export function messageStorageId(userId: string, threadId: string, messageId: string) {
+  return `nexus:${userId}:${threadId}:${messageId}`;
+}
+
 export type ThreadSummary = {
   id: string;
   title: string;
@@ -51,9 +57,14 @@ export async function loadThreadMessages(
     perPage: false,
   });
 
-  return toAISdkMessages(messages, { version: "v7" }).filter(
-    (message) => message.role === "user" || message.role === "assistant",
-  );
+  const prefix = messageStorageId(userId, threadId, "");
+  return toAISdkMessages(messages, { version: "v7" })
+    .filter((message) => message.role === "user" || message.role === "assistant")
+    .map((message) =>
+      message.role === "user" && message.id.startsWith(prefix)
+        ? { ...message, id: message.id.slice(prefix.length) }
+        : message,
+    );
 }
 
 export async function renameThread(

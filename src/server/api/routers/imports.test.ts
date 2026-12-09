@@ -61,6 +61,34 @@ describe("imports router ownership boundary", () => {
     expect(service.preview).toHaveBeenCalledWith("@creator");
   });
 
+  it.each([
+    "https://www.youtube.com/@creator/videos",
+    "UC0123456789abcdefghijkl",
+    "UF8uR6Z6KLc",
+    "https://youtu.be/UF8uR6Z6KLc?t=65",
+  ])("accepts a supported YouTube scope", async (scope) => {
+    await caller("user-a").preview({ scope });
+    expect(service.preview).toHaveBeenCalledWith(scope);
+  });
+
+  it.each([
+    "https://example.com/@creator",
+    "https://youtube.com.example.org/@creator",
+    "https://example.org@www.youtube.com/@creator",
+    "ftp://www.youtube.com/@creator",
+    "https://www.youtube.com/watch?v=invalid",
+    "https://www.youtube.com/playlist?list=PLxyz",
+    "https://www.youtube.com/shorts/too-short",
+    `@${"x".repeat(500)}`,
+  ])("rejects invalid scopes before preview or import work", async (scope) => {
+    const user = caller("user-a");
+    await expect(user.preview({ scope })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(user.start({ scope })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(service.preview).not.toHaveBeenCalled();
+    expect(service.start).not.toHaveBeenCalled();
+    expect(quota.consume).not.toHaveBeenCalled();
+  });
+
   it("loads only the authenticated user's jobs and sources", async () => {
     service.list.mockResolvedValue([]);
     library.list.mockResolvedValue([]);

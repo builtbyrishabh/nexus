@@ -1,5 +1,7 @@
 "use client";
 
+import "./chat-schema-config";
+
 import { useChat } from "@ai-sdk/react";
 import { Check, Copy, RotateCcw } from "lucide-react";
 import { DefaultChatTransport, type UIMessage } from "ai";

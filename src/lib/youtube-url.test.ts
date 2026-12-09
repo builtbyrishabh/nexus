@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+
+import { isSecureYouTubeVideoUrl, parseYouTubeScope, youTubeScopeSchema } from "./youtube-url";
+
+const videoId = "UF8uR6Z6KLc";
+const channelId = "UC0123456789abcdefghijkl";
+
+describe("YouTube scopes", () => {
+  it.each([
+    `https://www.youtube.com/watch/?v=${videoId}&t=65`,
+    `https://youtu.be/${videoId}`,
+    `https://m.youtube.com/shorts/${videoId}/`,
+    `https://www.youtube-nocookie.com/embed/${videoId}`,
+  ])("uses the same video identity for imports and links", (value) => {
+    expect(parseYouTubeScope(value)).toMatchObject({ kind: "video", id: videoId });
+    expect(youTubeScopeSchema.safeParse(value).success).toBe(true);
+    expect(isSecureYouTubeVideoUrl(value)).toBe(true);
+  });
+
+  it.each([
+    [videoId, { kind: "video", id: videoId }],
+    [channelId, { kind: "channel-id", id: channelId }],
+    [" @hormozi ", { kind: "channel-url", url: new URL("https://www.youtube.com/@hormozi") }],
+    ["https://www.youtube.com/@hormozi/videos", { kind: "channel-url" }],
+    [`https://youtube.com/channel/${channelId}`, { kind: "channel-url" }],
+    ["https://youtube.com/c/ChannelName", { kind: "channel-url" }],
+    ["https://youtube.com/user/ChannelName", { kind: "channel-url" }],
+  ])("accepts supported import scopes", (value, expected) => {
+    expect(parseYouTubeScope(value)).toMatchObject(expected);
+    expect(youTubeScopeSchema.safeParse(value).success).toBe(true);
+    expect(isSecureYouTubeVideoUrl(value)).toBe(false);
+  });
+
+  it.each([
+    "youtube.com/@hormozi",
+    "https://www.youtube.com/playlist?list=PLxyz",
+    "https://www.youtube.com/shorts/too-short",
+    "https://www.youtube.com/channel/invalid",
+    `https://www.youtube.com/watch?v=${videoId}x`,
+    `https://www.youtube.com.example.org/watch?v=${videoId}`,
+    `https://user@www.youtube.com/watch?v=${videoId}`,
+    `https://www.youtube.com:8000/watch?v=${videoId}`,
+    `ftp://www.youtube.com/watch?v=${videoId}`,
+  ])("rejects unsupported and malformed inputs", (value) => {
+    expect(parseYouTubeScope(value)).toBeNull();
+    expect(youTubeScopeSchema.safeParse(value).success).toBe(false);
+    expect(isSecureYouTubeVideoUrl(value)).toBe(false);
+  });
+
+  it("accepts a legacy HTTP video URL for import only", () => {
+    const value = `http://www.youtube.com/watch/?v=${videoId}`;
+    expect(youTubeScopeSchema.safeParse(value).success).toBe(true);
+    expect(isSecureYouTubeVideoUrl(value)).toBe(false);
+  });
+});

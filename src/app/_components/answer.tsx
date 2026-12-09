@@ -4,6 +4,7 @@ import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import { type ComponentProps, useEffect, useRef, useState } from "react";
 
 import { MessageResponse } from "~/components/ai-elements/message";
+import { isSecureYouTubeVideoUrl } from "~/lib/youtube-url";
 import {
   catalogSearchResultSchema,
   citationIds,
@@ -274,14 +275,16 @@ export function SourceDetail({
             </>
           )}
 
-          <a
-            href={citation.url}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-6 flex min-h-11 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground no-underline"
-          >
-            Watch on YouTube{citation.timestamp ? ` at ${citation.timestamp}` : ""} ↗
-          </a>
+          {isSecureYouTubeVideoUrl(citation.url) && (
+            <a
+              href={citation.url}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-6 flex min-h-11 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground no-underline"
+            >
+              Watch on YouTube{citation.timestamp ? ` at ${citation.timestamp}` : ""} ↗
+            </a>
+          )}
         </div>
       </aside>
     </dialog>
@@ -353,8 +356,6 @@ export function AnswerText({
   function AnswerLink({
     href,
     children,
-    node: _node,
-    ...props
   }: ComponentProps<"a"> & { node?: unknown }) {
     if (href?.startsWith(citationPrefix)) {
       const citationId = decodeURIComponent(href.slice(citationPrefix.length));
@@ -377,11 +378,7 @@ export function AnswerText({
       }
     }
 
-    return (
-      <a href={href} target="_blank" rel="noreferrer" {...props}>
-        {children}
-      </a>
-    );
+    return children;
   }
 
   return (

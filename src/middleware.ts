@@ -1,5 +1,19 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 
+function getReportingEndpoint() {
+  const key = process.env.NEXT_PUBLIC_POSTHOG_KEY;
+  const host = process.env.NEXT_PUBLIC_POSTHOG_HOST;
+  if (!key || !host) return undefined;
+  const endpoint = new URL("/report/", host);
+  endpoint.searchParams.set("token", key);
+  return endpoint.href;
+}
+
+const reportTo = getReportingEndpoint();
+const toolbar = process.env.VERCEL_ENV === "preview"
+  ? ["https://vercel.live"]
+  : [];
+
 // Everything is behind auth except the landing redirect and Clerk's own sign-in/up routes.
 const isPublicRoute = createRouteMatcher([
   "/",
@@ -7,9 +21,33 @@ const isPublicRoute = createRouteMatcher([
   "/sign-up(.*)",
 ]);
 
-export default clerkMiddleware(async (auth, req) => {
-  if (!isPublicRoute(req)) await auth.protect();
-});
+export default clerkMiddleware(
+  async (auth, req) => {
+    if (!isPublicRoute(req)) await auth.protect();
+  },
+  {
+    contentSecurityPolicy: {
+      strict: true,
+      reportOnly: true,
+      reportTo,
+      directives: {
+        "base-uri": ["none"],
+        "frame-ancestors": ["none"],
+        "object-src": ["none"],
+        "script-src-attr": ["none"],
+        "img-src": ["data:", "blob:"],
+        ...(toolbar.length > 0 && {
+          "script-src": toolbar,
+          "frame-src": toolbar,
+          "connect-src": [...toolbar, "wss://ws-us3.pusher.com"],
+          "style-src": toolbar,
+          "font-src": ["self", ...toolbar, "https://assets.vercel.com"],
+        }),
+        ...(reportTo && { "report-uri": [reportTo] }),
+      },
+    },
+  },
+);
 
 export const config = {
   matcher: [
