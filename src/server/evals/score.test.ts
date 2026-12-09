@@ -26,11 +26,18 @@ describe("assessUnsupportedAnswer", () => {
 
     await expect(
       assessUnsupportedAnswer({
-        query: "What is the creator's morning routine?",
+        query: "What do they do in the morning?",
+        history: [{ role: "user", content: "Tell me about this creator." }],
         answer: "I couldn't find enough in the catalog to support that.",
         contextTexts: [],
       }),
     ).resolves.toBe(true);
+
+    expect(mocks.generateText).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: expect.stringContaining(
+        'Prior conversation:\n[{"role":"user","content":"Tell me about this creator."}]\n\nCurrent question:\nWhat do they do in the morning?\n\nCatalog evidence:\n(none)',
+      ),
+    }));
   });
 
   it("rejects an answer that invents a claim when evidence is empty", async () => {

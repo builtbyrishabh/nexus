@@ -27,11 +27,11 @@ export const AXES = [
   { key: "contextPrecision", label: "context precision" },
 ] as const satisfies readonly { key: keyof AxisScores; label: string }[];
 
-/** What one case cost to answer: billed USD and wall-clock time. */
-export type CaseCost = { costUsd: number; latencyMs: number };
+/** Recorded spend, calls without valid cost metadata, and wall-clock time for one case. */
+export type CaseCost = { costUsd: number; missingCostCalls: number; latencyMs: number };
 
 /** Production-path usage for one agent run. Judge calls are not part of it. */
-export type AgentUsage = CaseCost & {
+type AgentUsage = CaseCost & {
   inputTokens: number;
   outputTokens: number;
   toolCalls: number;
@@ -76,6 +76,7 @@ export type RetrievalSummary = { recall: number; mrr: number; graded: number };
 export type CostSummary = {
   totalUsd: number;
   usdPerCase: number;
+  missingCostCalls: number;
   p50Ms: number;
   p95Ms: number;
 };
@@ -126,6 +127,7 @@ export function summarizeCost(costs: CaseCost[]): CostSummary {
   return {
     totalUsd,
     usdPerCase: costs.length === 0 ? 0 : totalUsd / costs.length,
+    missingCostCalls: costs.reduce((sum, cost) => sum + cost.missingCostCalls, 0),
     p50Ms: percentile(latencies, 0.5),
     p95Ms: percentile(latencies, 0.95),
   };

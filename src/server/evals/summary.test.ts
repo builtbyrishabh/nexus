@@ -8,6 +8,7 @@ import {
 
 const usage = (costUsd: number, latencyMs: number) => ({
   costUsd,
+  missingCostCalls: 0,
   latencyMs,
   inputTokens: 1000,
   outputTokens: 100,
@@ -109,7 +110,7 @@ describe("summarize", () => {
     expect(s.passed).toBe(false);
   });
 
-  it("fails on a malformed citation inside a refusal", () => {
+  it("includes refusal cases in citation accuracy", () => {
     const refusal = refusalCase("r", true);
     refusal.citationsValid = false;
 

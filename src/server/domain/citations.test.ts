@@ -11,17 +11,35 @@ describe("numbered citation markers", () => {
   it("reads adjacent markers and repeats in order through 999", () => {
     const text = "One [2][5]. Again [2]. Last [999].";
 
-    expect(parseCitations(text).map(({ n }) => n)).toEqual([2, 5, 2, 999]);
-    expect(mapCitations(text, (n) => `<${n}>`)).toBe(
+    const { markers, malformed } = parseCitations(text);
+    expect(malformed).toBe(false);
+    expect(markers.map(({ n }) => n)).toEqual([2, 5, 2, 999]);
+    expect(mapCitations(text, markers, (n) => `<${n}>`)).toBe(
       "One<2><5>. Again<2>. Last<999>.",
     );
   });
 
-  it("preserves links, bracketed years, zero, code, and incomplete markers", () => {
-    const text =
-      "Link [1](https://example.com), year [2023], zero [0], code `values[1]`,\n```\nlist[2]\n```\nand partial [1";
+  it.each(["[1, 2]", "[1,2]", "[0]", "[01]", "[+1]", "[ 1 ]", "[1000]"])(
+    "flags %s as malformed while keeping valid markers and original prose",
+    (marker) => {
+      const text = `Cited [1], malformed ${marker}.`;
+      expect(parseCitations(text)).toEqual({
+        markers: [{ n: 1, start: 6, end: 9 }],
+        malformed: true,
+      });
+      expect(stripCitations(text)).toBe(`Cited, malformed ${marker}.`);
+    },
+  );
 
-    expect(parseCitations(text)).toEqual([]);
+  it("leaves links, ordinary bracketed prose, code, escapes, and partial markers alone", () => {
+    const text = [
+      "Links [1](https://example.com) and [0](https://example.com).",
+      "Prose [see notes], escaped \\[1], code `[1]`, and ``a ` [1,2]``.",
+      "\n> ~~~~text\n> [1]\n> [0]\n> ~~~~\n",
+      "Streaming [1",
+    ].join("\n");
+
+    expect(parseCitations(text)).toEqual({ markers: [], malformed: false });
     expect(stripCitations(text)).toBe(text);
   });
 

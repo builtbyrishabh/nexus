@@ -359,7 +359,7 @@ export const GOLDEN_SET: GoldenCase[] = [
 
 /**
  * Integrity guard, shared by the test suite and the runner: ids unique, queries non-empty, both
- * behaviors exercised, and evidence expectations only (and always) on answerable cases.
+ * behaviors exercised, and distinct, valid evidence moments on every answerable case.
  */
 export function validateGolden(cases: GoldenCase[]): void {
   if (cases.length === 0) throw new Error("golden set is empty");
@@ -374,6 +374,17 @@ export function validateGolden(cases: GoldenCase[]): void {
     }
     if (c.expectRefusal && c.expectedEvidence) {
       throw new Error(`refusal golden case "${c.id}" cannot expect evidence`);
+    }
+    const moments = new Set<string>();
+    for (const { videoId, startSec } of c.expectedEvidence ?? []) {
+      if (!videoId.trim() || !Number.isFinite(startSec) || startSec < 0) {
+        throw new Error(`golden case "${c.id}" has invalid expected evidence`);
+      }
+      const key = JSON.stringify([videoId, startSec]);
+      if (moments.has(key)) {
+        throw new Error(`golden case "${c.id}" has duplicate expected evidence: ${key}`);
+      }
+      moments.add(key);
     }
   }
 

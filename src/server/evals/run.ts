@@ -1,21 +1,13 @@
 import type { ModelMessage } from "ai";
 import pMap from "p-map";
 
-import {
-  catalogSearchResultSchema,
-  parseCitations,
-  toCatalogEvidence,
-  type CatalogEvidence,
-} from "~/server/domain/citations";
+import { catalogSearchResultSchema, parseCitations } from "~/server/domain/citations";
 import type { SourceLibrary } from "~/server/domain/source-access";
 import { loadSourceLibrary } from "~/server/domain/source-library";
-import { gatewayCost, withRetrievalSpend } from "~/server/evals/cost";
+import { recordGatewayCost, withRetrievalSpend } from "~/server/evals/cost";
 import { GOLDEN_SET, validateGolden, type GoldenCase } from "~/server/evals/golden";
 import { rankScores, type RankScores } from "~/server/evals/retrieval";
-import {
-  assessUnsupportedAnswer,
-  scoreAnswer,
-} from "~/server/evals/score";
+import { assessUnsupportedAnswer, scoreAnswer } from "~/server/evals/score";
 import {
   summarize,
   summarizeCost,
@@ -39,26 +31,24 @@ const ZERO_SCORES = {
   contextPrecision: 0,
 } as const;
 
-type ToolResult = {
-  payload: { toolName: string; result: unknown };
-};
+type AgentOutput = Awaited<ReturnType<typeof nexusAgent.generate>>;
 
-/** The evidence list of each catalog search, in call order. */
-function catalogSearches(toolResults: ToolResult[]): CatalogEvidence[][] {
-  return toolResults.flatMap((toolResult) => {
-    if (toolResult.payload.toolName !== "searchCreatorCatalog") return [];
-    const parsed = catalogSearchResultSchema.safeParse(toolResult.payload.result);
-    return parsed.success ? [parsed.data.evidence] : [];
-  });
-}
-
-/** Every numbered marker resolves to evidence the production tool returned in this run. */
-export function citationsMatchEvidence(
-  answer: string,
-  evidence: CatalogEvidence[],
-): boolean {
-  const evidenceNumbers = new Set(evidence.map((item) => item.n));
-  return parseCitations(answer).every(({ n }) => evidenceNumbers.has(n));
+/** Keep every catalog search attempt in call order, including failed or invalid results. */
+function catalogSearches({
+  toolCalls,
+  toolResults,
+}: Pick<AgentOutput, "toolCalls" | "toolResults">) {
+  const resultsById = new Map(
+    toolResults.map(({ payload }) => [payload.toolCallId, payload]),
+  );
+  return toolCalls
+    .filter(({ payload }) => payload.toolName === "searchCreatorCatalog")
+    .map(({ payload }) => {
+      const result = resultsById.get(payload.toolCallId);
+      if (!result || result.isError) return [];
+      const parsed = catalogSearchResultSchema.safeParse(result.result);
+      return parsed.success ? parsed.data.evidence : [];
+    });
 }
 
 /** Run one golden case through the registered production agent and its real tool loop. */
@@ -73,7 +63,7 @@ async function runCase(
   ];
   const requestContext = createNexusRequestContext(userId, library);
   const startedAt = performance.now();
-  const { result: output, retrievalUsd } = await withRetrievalSpend(() =>
+  const { result: output, spend } = await withRetrievalSpend(() =>
     nexusAgent.generate(messages, {
       maxSteps: NEXUS_MAX_STEPS,
       requestContext,
@@ -81,44 +71,43 @@ async function runCase(
   );
   const latencyMs = performance.now() - startedAt;
 
-  const searches = catalogSearches(output.toolResults);
+  const searches = catalogSearches(output);
   const evidence = searches.flat();
   const answer = output.text;
-  const cited = parseCitations(answer).length > 0;
+  const { markers, malformed } = parseCitations(answer);
+  const cited = markers.length > 0;
+  const expectRefusal = !!testCase.expectRefusal;
+  const evidenceNumbers = new Set(evidence.map(({ n }) => n));
   const citationsValid =
-    citationsMatchEvidence(answer, evidence) &&
-    (cited || !!testCase.expectRefusal);
+    !malformed &&
+    (cited || expectRefusal) &&
+    markers.every(({ n }) => evidenceNumbers.has(n));
+  const judgeInput = {
+    query: testCase.query,
+    history: testCase.history,
+    answer,
+    contextTexts: evidence.map((item) => item.text),
+  };
   // A cited answer makes catalog claims, so only an uncited one can count as a refusal.
-  const refused =
-    !cited &&
-    (await assessUnsupportedAnswer({
-      query: testCase.query,
-      answer,
-      contextTexts: evidence.map((item) => item.text),
-    }));
-  const scores = testCase.expectRefusal
+  const refused = !cited && (await assessUnsupportedAnswer(judgeInput));
+  const scores = expectRefusal
     ? undefined
     : refused
       ? ZERO_SCORES
-      : await scoreAnswer({
-          query: testCase.query,
-          answer,
-          contextTexts: evidence.map((item) => item.text),
-        });
+      : await scoreAnswer(judgeInput);
+
+  for (const step of output.steps) recordGatewayCost(spend, step.providerMetadata);
 
   return {
     id: testCase.id,
-    expectRefusal: !!testCase.expectRefusal,
+    expectRefusal,
     refused,
     scores,
     retrieval: testCase.expectedEvidence
       ? rankScores(searches[0] ?? [], testCase.expectedEvidence)
       : undefined,
     usage: {
-      costUsd: output.steps.reduce(
-        (sum, step) => sum + gatewayCost(step.providerMetadata),
-        retrievalUsd,
-      ),
+      ...spend,
       latencyMs,
       inputTokens: output.totalUsage.inputTokens ?? 0,
       outputTokens: output.totalUsage.outputTokens ?? 0,
@@ -145,12 +134,11 @@ export async function runEvalSuite(options: {
   return { results, summary: summarize(results) };
 }
 
-export type RetrievalCaseResult = CaseCost & { id: string; retrieval: RankScores };
+type RetrievalCaseResult = CaseCost & { id: string; retrieval: RankScores };
 
 /**
- * Score retrieval alone: each single-turn answerable query goes straight to `retrieve`, with no
- * agent and no judge, so a run costs one rerank per case and has no LLM noise. Follow-ups are
- * skipped because their query only makes sense once the agent rewrites it with the history.
+ * Score retrieval alone with one query embedding per case and a rerank when candidates exist.
+ * Skip follow-ups because their query needs the agent to rewrite it with the history.
  */
 export async function runRetrievalSuite(options: {
   userId: string;
@@ -168,16 +156,19 @@ export async function runRetrievalSuite(options: {
     ),
     async ({ id, query, expectedEvidence }) => {
       const startedAt = performance.now();
-      const { result: evidence, retrievalUsd } = await withRetrievalSpend(() =>
+      const { result: evidence, spend } = await withRetrievalSpend(() =>
         retrieve(query, { userId: options.userId, topK: ANSWER_TOP_K }),
       );
       return {
         id,
         retrieval: rankScores(
-          evidence.map((item, index) => toCatalogEvidence(item, index + 1)),
+          evidence.map(({ source, locator }) => ({
+            url: source.url,
+            startSec: locator?.startSec,
+          })),
           expectedEvidence,
         ),
-        costUsd: retrievalUsd,
+        ...spend,
         latencyMs: performance.now() - startedAt,
       };
     },

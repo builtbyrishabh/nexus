@@ -4,7 +4,7 @@ import type { CatalogEvidence } from "~/server/domain/citations";
 export type ExpectedEvidence = { videoId: string; startSec: number };
 
 /** How far a retrieved chunk may start from an expected moment and still count as a hit. */
-export const EVIDENCE_TOLERANCE_SEC = 30;
+const EVIDENCE_TOLERANCE_SEC = 30;
 
 export type RankScores = {
   /** Share of expected moments found anywhere in the ranking. */
@@ -26,7 +26,7 @@ function isHit(
 
 /** Score one ranked evidence list against the moments a case expects. */
 export function rankScores(
-  ranked: Pick<CatalogEvidence, "url" | "startSec">[],
+  ranked: readonly Pick<CatalogEvidence, "url" | "startSec">[],
   expected: ExpectedEvidence[],
 ): RankScores {
   const found = expected.filter((moment) =>

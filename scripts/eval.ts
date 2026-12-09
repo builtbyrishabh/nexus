@@ -26,7 +26,10 @@ function printRetrieval(retrieval: RetrievalSummary): void {
 }
 
 function printCost(cost: CostSummary): void {
-  row("$/case", `${usd(cost.usdPerCase)} (total ${usd(cost.totalUsd)})`);
+  const total = cost.missingCostCalls > 0
+    ? `partial total ${usd(cost.totalUsd)}, ${cost.missingCostCalls} calls without valid cost`
+    : `total ${usd(cost.totalUsd)}`;
+  row("$/case", `${usd(cost.usdPerCase)} (${total})`);
   row("latency p50/p95", `${secs(cost.p50Ms)} / ${secs(cost.p95Ms)}`);
 }
 
@@ -55,7 +58,8 @@ function caseLine(
   const retrieval = result.retrieval
     ? ` recall=${result.retrieval.recall.toFixed(2)} rr=${result.retrieval.reciprocalRank.toFixed(2)}`
     : "";
-  return `▸ ${result.id} · ${usd(result.costUsd)} ${secs(result.latencyMs)}${details}${retrieval}`;
+  const partial = result.missingCostCalls > 0 ? " (partial)" : "";
+  return `▸ ${result.id} · ${usd(result.costUsd)}${partial} ${secs(result.latencyMs)}${details}${retrieval}`;
 }
 
 function printCases(results: CaseResult[], verbose: boolean): void {
@@ -68,22 +72,23 @@ function printCases(results: CaseResult[], verbose: boolean): void {
         ? "REFUSED ✗ (expected answer)"
         : "answered ✓";
     const citations = result.citationsValid ? "" : " CITATIONS ✗";
-    const scores = result.scores
+    const scores = result.scores;
+    const grades = scores
       ? ` ${AXES.map(
           (axis) =>
-            `${axis.label.split(" ").pop()}=${result.scores![axis.key].toFixed(2)}`,
+            `${axis.label.split(" ").pop()}=${scores[axis.key].toFixed(2)}`,
         ).join(" ")}`
       : "";
     const { inputTokens, outputTokens, toolCalls } = result.usage;
     console.log(
       caseLine(
         { ...result, ...result.usage },
-        ` ${inputTokens}+${outputTokens} tok ${toolCalls} search · ${decision}${citations}${scores}`,
+        ` ${inputTokens}+${outputTokens} tok ${toolCalls} search · ${decision}${citations}${grades}`,
       ),
     );
     if (!verbose) continue;
     for (const citation of result.citations ?? []) {
-      console.log(`    [${citation.timestamp ?? "—"}] ${citation.title}`);
+      console.log(`    [${citation.n}] ${citation.title} (${citation.timestamp ?? "—"})`);
     }
     console.log(`  ${(result.answer ?? "").replace(/\n+/g, "\n  ")}\n`);
   }

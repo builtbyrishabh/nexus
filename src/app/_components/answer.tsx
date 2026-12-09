@@ -19,6 +19,7 @@ import {
   mapCitations,
   parseCitations,
   type CatalogEvidence,
+  type CitationMarker,
 } from "~/server/domain/citations";
 
 /** Index completed search outputs from this assistant message. */
@@ -49,13 +50,13 @@ export function citationRegistry(
 
 /** Resolve cited chunks in order of first mention. */
 export function citedSources(
-  text: string,
+  markers: readonly CitationMarker[],
   citations: ReadonlyMap<number, CatalogEvidence>,
 ): CatalogEvidence[] {
   const sources: CatalogEvidence[] = [];
   const seen = new Set<string>();
 
-  for (const { n } of parseCitations(text)) {
+  for (const { n } of markers) {
     const citation = citations.get(n);
     if (!citation || seen.has(citation.citationId)) continue;
     seen.add(citation.citationId);
@@ -279,17 +280,19 @@ export const CitedAnswer = memo(function CitedAnswer({
     useState<CatalogEvidence | null>(null);
   const text = textOf(message);
   const citations = citationRegistry(message);
+  const { markers } = parseCitations(text);
 
   return (
     <>
       <AnswerText
         text={text}
+        markers={markers}
         citations={citations}
         onCitationClick={setSelectedSource}
       />
       {showSources && (
         <SourcesFooter
-          sources={citedSources(text, citations)}
+          sources={citedSources(markers, citations)}
           onSourceClick={setSelectedSource}
         />
       )}
@@ -344,19 +347,21 @@ const answerComponents = { a: AnswerLink };
  */
 export function AnswerText({
   text,
+  markers = parseCitations(text).markers,
   citations,
   onCitationClick,
 }: {
   text: string;
+  markers?: readonly CitationMarker[];
   citations: ReadonlyMap<number, CatalogEvidence>;
   onCitationClick?: (citation: CatalogEvidence) => void;
 }) {
-  const context = { sources: citedSources(text, citations), onCitationClick };
+  const context = { sources: citedSources(markers, citations), onCitationClick };
   const citationNumbers = new Map(
     context.sources.map((citation, index) => [citation.citationId, index + 1]),
   );
   let previousNumber: number | undefined;
-  const markdown = mapCitations(text, (n, precedingText) => {
+  const markdown = mapCitations(text, markers, (n, precedingText) => {
     if (precedingText) previousNumber = undefined;
     const citation = citations.get(n);
     const number = citation && citationNumbers.get(citation.citationId);

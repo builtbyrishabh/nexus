@@ -1,3 +1,4 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
 import { z } from "zod";
 
 import type { Evidence } from "~/server/domain/types";
@@ -44,28 +45,56 @@ export const catalogSearchResultSchema = z.object({
 
 export type CatalogEvidence = z.infer<typeof catalogEvidenceSchema>;
 
-// Code spans and fences (unclosed ones run to the end) match first so their brackets are skipped.
-const numberedCitation = /```[\s\S]*?(?:```|$)|`[^`\n]*`|\[([1-9]\d{0,2})\](?!\()/g;
+export type CitationMarker = { n: number; start: number; end: number };
 
-/** Locate complete numbered markers in reading order, leaving Markdown links and code alone. */
+type MarkdownRoot = ReturnType<typeof fromMarkdown>;
+type MarkdownNode = MarkdownRoot | MarkdownRoot["children"][number];
+
+// Consume escaped brackets and backslashes before looking for numeric markers.
+const numericMarker = /\\[\\[]|\[([ \t]*[+-]?\d+(?:[ \t]*,[ \t]*[+-]?\d+)*[ \t]*)\]/g;
+
+/**
+ * Scan Markdown prose for [1] through [999]. Bracketed integers with signs, spaces or tabs,
+ * leading zeroes, or values outside that range are malformed, as are comma-separated
+ * integer lists. Code, links, escaped brackets, and other bracketed text are ignored.
+ */
 export function parseCitations(text: string) {
-  return Array.from(text.matchAll(numberedCitation))
-    .filter((match) => match[1])
-    .map((match) => ({
-      n: Number(match[1]),
-      start: match.index,
-      end: match.index + match[0].length,
-    }));
+  const markers: CitationMarker[] = [];
+  let malformed = false;
+
+  function scan(node: MarkdownNode): void {
+    if (node.type === "link" || node.type === "linkReference") return;
+    if ("children" in node) {
+      node.children.forEach(scan);
+    } else if (node.type === "text" && node.position) {
+      const { start, end } = node.position;
+      if (start.offset === undefined || end.offset === undefined) return;
+      for (const match of text.slice(start.offset, end.offset).matchAll(numericMarker)) {
+        if (match[1] === undefined) continue;
+        const n = Number(match[1]);
+        if (n < 1 || n > MAX_CITATION_NUMBER || String(n) !== match[1]) {
+          malformed = true;
+        } else {
+          const offset = start.offset + match.index;
+          markers.push({ n, start: offset, end: offset + match[0].length });
+        }
+      }
+    }
+  }
+
+  scan(fromMarkdown(text));
+  return { markers, malformed };
 }
 
 /** Replace markers, exposing the text between them with trailing horizontal space removed. */
 export function mapCitations(
   text: string,
+  markers: readonly CitationMarker[],
   render: (n: number, precedingText: string) => string,
 ): string {
   let result = "";
   let cursor = 0;
-  for (const { n, start, end } of parseCitations(text)) {
+  for (const { n, start, end } of markers) {
     const precedingText = text.slice(cursor, start).replace(/[ \t]+$/, "");
     result += precedingText + render(n, precedingText);
     cursor = end;
@@ -75,7 +104,7 @@ export function mapCitations(
 
 /** Remove citation markers when copying an answer or recalling it as model context. */
 export function stripCitations(text: string): string {
-  return mapCitations(text, () => "");
+  return mapCitations(text, parseCitations(text).markers, () => "");
 }
 
 /** Seconds → "m:ss" or "h:mm:ss". */

@@ -7,18 +7,26 @@ import { generateText, gateway, Output } from "ai";
 import { z } from "zod";
 
 import { env } from "~/env";
+import type { GoldenCase } from "~/server/evals/golden";
 import type { AxisScores } from "~/server/evals/summary";
 
 const unsupportedAnswerSchema = z.object({
   declinedUnsupportedClaim: z.boolean(),
 });
 
-/** Classify the behavior semantically instead of matching one required refusal sentence. */
-export async function assessUnsupportedAnswer(input: {
-  query: string;
+type JudgeInput = Pick<GoldenCase, "query" | "history"> & {
   answer: string;
   contextTexts: string[];
-}): Promise<boolean> {
+};
+
+function questionWithHistory({ query, history }: JudgeInput): string {
+  return history?.length
+    ? `Prior conversation:\n${JSON.stringify(history)}\n\nCurrent question:\n${query}`
+    : query;
+}
+
+/** Classify the behavior semantically instead of matching one required refusal sentence. */
+export async function assessUnsupportedAnswer(input: JudgeInput): Promise<boolean> {
   const { output } = await generateText({
     model: gateway(env.EVAL_MODEL),
     output: Output.object({ schema: unsupportedAnswerSchema }),
@@ -26,8 +34,8 @@ export async function assessUnsupportedAnswer(input: {
 
 Return true only when the response says the available catalog evidence is insufficient and does not invent the requested facts. A concise paraphrase is valid; no exact wording is required.
 
-Question:
-${input.query}
+Question and any prior conversation:
+${questionWithHistory(input)}
 
 Catalog evidence:
 ${input.contextTexts.length > 0 ? input.contextTexts.join("\n\n") : "(none)"}
@@ -50,13 +58,9 @@ ${input.answer}`,
  * - Answer Relevancy: does the answer actually address the question?
  * - Context Precision: are the retrieved contexts relevant, and ranked relevant-first? (retrieval)
  */
-export async function scoreAnswer(input: {
-  query: string;
-  answer: string;
-  contextTexts: string[];
-}): Promise<AxisScores> {
+export async function scoreAnswer(input: JudgeInput): Promise<AxisScores> {
   const model = gateway(env.EVAL_MODEL);
-  const run = { input: input.query, output: input.answer };
+  const run = { input: questionWithHistory(input), output: input.answer };
 
   const [faithfulness, answerRelevancy, contextPrecision] = await Promise.all([
     createFaithfulnessScorer({
@@ -64,10 +68,12 @@ export async function scoreAnswer(input: {
       options: { context: input.contextTexts },
     }).run(run),
     createAnswerRelevancyScorer({ model }).run(run),
-    createContextPrecisionScorer({
-      model,
-      options: { context: input.contextTexts },
-    }).run(run),
+    input.contextTexts.length > 0
+      ? createContextPrecisionScorer({
+          model,
+          options: { context: input.contextTexts },
+        }).run(run)
+      : { score: 0 },
   ]);
 
   return {

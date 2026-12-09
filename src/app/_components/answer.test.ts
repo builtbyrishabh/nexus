@@ -15,6 +15,7 @@ import {
   citedSources,
   groupCitedSources,
 } from "~/app/_components/answer";
+import { parseCitations } from "~/server/domain/citations";
 
 const citation = {
   n: 1,
@@ -111,6 +112,22 @@ describe("AnswerText", () => {
     expect(html).toContain(">1</button>");
     expect(html).not.toContain("chunk-1");
     expect(html).not.toContain('href="https://youtu.be/UF8uR6Z6KLc?t=65"');
+  });
+
+  it("keeps bracketed numbers in Markdown code and out of the source controls", () => {
+    const html = renderToStaticMarkup(
+      createElement(CitedAnswer, {
+        message: assistantMessage(
+          "code",
+          { evidence: [citation] },
+          "Single `[1]` and double ``a ` [1]``.\n\n~~~text\n[1]\n~~~",
+        ),
+      }),
+    );
+
+    expect(html.match(/\[1\]/g)).toHaveLength(3);
+    expect(html).not.toContain('aria-label="Open source 1"');
+    expect(html).not.toContain("cited moment");
   });
 
   it("numbers adjacent citations by first mention and reuses numbers for repeated chunks", () => {
@@ -240,7 +257,7 @@ describe("citedSources", () => {
 
     expect(
       citedSources(
-        "First [2], repeated chunk [3], missing [8], then [1].",
+        parseCitations("First [2], repeated chunk [3], missing [8], then [1].").markers,
         citations,
       ).map((source) => source.citationId),
     ).toEqual(["chunk-2", "chunk-1"]);
