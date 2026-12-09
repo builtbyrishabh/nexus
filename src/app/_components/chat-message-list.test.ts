@@ -1,12 +1,10 @@
 import type { UIMessage } from "ai";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
-import { ChatConversation } from "~/app/_components/chat-conversation";
+import { ChatMessageList } from "~/app/_components/chat-message-list";
 import { TooltipProvider } from "~/components/ui/tooltip";
-
-vi.mock("~/trpc/react", () => ({ api: { useUtils: () => ({}) } }));
 
 it("renders each answer using only its own completed searches", () => {
   const messages: UIMessage[] = [
@@ -63,10 +61,7 @@ it("renders each answer using only its own completed searches", () => {
 
   const html = renderToStaticMarkup(
     createElement(TooltipProvider, {
-      children: createElement(ChatConversation, {
-        threadId: "thread-1",
-        initialMessages: messages,
-      }),
+      children: createElement(ChatMessageList, { messages, status: "ready" }),
     }),
   );
 
