@@ -3,56 +3,72 @@
 import "./chat-schema-config";
 
 import { useChat } from "@ai-sdk/react";
-import { RotateCcw } from "lucide-react";
+import { Check, Copy, RotateCcw } from "lucide-react";
 import { DefaultChatTransport, type UIMessage } from "ai";
-import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type ComponentType,
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
-import { loadChatMessageList } from "~/app/_components/chat-loaders";
-import { takeChatSeed } from "~/app/_components/chat-seed";
-import { ChatTextMessage } from "~/app/_components/chat-text-message";
+import type { CitedAnswer as RenderedAnswer } from "~/app/_components/answer";
+import { textOf } from "~/app/_components/message-text";
 import { PromptBox } from "~/app/_components/prompt-box";
 import {
   Conversation,
   ConversationContent,
   ConversationScrollButton,
 } from "~/components/ai-elements/conversation";
-import { Message, MessageContent } from "~/components/ai-elements/message";
+import {
+  Message,
+  MessageAction,
+  MessageActions,
+  MessageContent,
+} from "~/components/ai-elements/message";
 import { CHAT_LENGTH_ERROR, CHAT_QUOTA_ERROR } from "~/lib/chat-limits";
+import { stripCitations } from "~/server/domain/citations";
 import { api } from "~/trpc/react";
 
-/** The chunk and the saved history can load in parallel. */
-export function ChatConversation({
-  threadId,
-  initialMessages,
-  loading,
-}: {
-  threadId: string;
-  initialMessages: UIMessage[] | null;
-  loading: ReactNode;
-}) {
-  if (initialMessages === null) return loading;
-  return (
-    <LiveChatConversation
-      threadId={threadId}
-      initialMessages={initialMessages}
-      loading={loading}
-    />
-  );
+/** Downloads the Markdown answer renderer, the heaviest part of the chat. Safe to call repeatedly. */
+export const loadCitedAnswer = () => import("~/app/_components/answer");
+
+// Answers render through Streamdown, so they load in their own chunk instead of with the page.
+// A failed download leaves answers readable as plain text rather than crashing the conversation.
+type CitedAnswerProps = ComponentProps<typeof RenderedAnswer>;
+const CitedAnswer = lazy<ComponentType<CitedAnswerProps>>(() =>
+  loadCitedAnswer().then(
+    (module) => ({ default: module.CitedAnswer }),
+    () => ({ default: PlainAnswer }),
+  ),
+);
+
+function PlainText({ text }: { text: string }) {
+  return <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</p>;
+}
+
+/** An answer before Markdown formatting; citation markers are UI metadata, not prose. */
+function PlainAnswer({ message }: CitedAnswerProps) {
+  return <PlainText text={stripCitations(textOf(message))} />;
 }
 
 /** One live AI SDK conversation, keyed by its persisted Mastra thread. */
-function LiveChatConversation({
+export function ChatConversation({
   threadId,
   initialMessages,
-  loading,
+  seed,
 }: {
   threadId: string;
   initialMessages: UIMessage[];
-  loading: ReactNode;
+  seed?: string | null;
 }) {
   const utils = api.useUtils();
   const hadHistoryRef = useRef(initialMessages.length > 0);
-  const [ChatMessageList] = useState(() => lazy(loadChatMessageList));
+  const copyTimerRef = useRef<number | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const {
     messages,
@@ -80,22 +96,44 @@ function LiveChatConversation({
     },
   });
 
+  const sentSeedRef = useRef(false);
   const knownError = error
     ? [CHAT_QUOTA_ERROR, CHAT_LENGTH_ERROR].find((message) =>
         error.message.includes(message),
       )
     : undefined;
   useEffect(() => {
-    const seed = takeChatSeed(threadId);
-    if (seed && initialMessages.length === 0) void sendMessage({ text: seed });
-  }, [initialMessages.length, sendMessage, threadId]);
+    if (sentSeedRef.current || !seed || initialMessages.length > 0) return;
+    sentSeedRef.current = true;
+    void sendMessage({ text: seed });
+    // The seed belongs to this mounted thread and must be sent once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threadId]);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const waiting =
     status === "submitted" && messages.at(-1)?.role === "user";
-  const hasAnswer = messages.some((message) => message.role === "assistant");
-  const textMessages = messages
-    .filter((message) => message.role !== "assistant")
-    .map((message) => <ChatTextMessage key={message.id} message={message} />);
+
+  async function copyAnswer(messageId: string, answer: string) {
+    try {
+      await navigator.clipboard.writeText(stripCitations(answer));
+    } catch {
+      return;
+    }
+    setCopiedId(messageId);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => setCopiedId(null), 1_500);
+  }
 
   function retryLastResponse() {
     clearError();
@@ -106,11 +144,56 @@ function LiveChatConversation({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <Conversation className="min-h-0 min-w-0">
         <ConversationContent className="mx-auto w-full max-w-[52rem] gap-7 px-4 py-8 md:px-6">
-          {hasAnswer ? (
-            <Suspense fallback={initialMessages.length > 0 ? loading : textMessages}>
-              <ChatMessageList messages={messages} status={status} />
-            </Suspense>
-          ) : textMessages}
+          {messages.map((message) => {
+            const answer = textOf(message);
+            const isCurrentAssistant =
+              message.role === "assistant" &&
+              message.id === messages.at(-1)?.id;
+
+            return (
+              <Message
+                key={message.id}
+                from={message.role}
+                className={
+                  message.role === "user"
+                    ? "max-w-[85%]"
+                    : "min-w-0 max-w-full"
+                }
+              >
+                <MessageContent
+                  className={
+                    message.role === "assistant"
+                      ? "w-full min-w-0 overflow-visible text-base"
+                      : undefined
+                  }
+                >
+                  {message.role === "assistant" ? (
+                    <Suspense fallback={<PlainAnswer message={message} />}>
+                      <CitedAnswer
+                        message={message}
+                        showSources={status !== "streaming" || !isCurrentAssistant}
+                      />
+                    </Suspense>
+                  ) : (
+                    <PlainText text={answer} />
+                  )}
+                </MessageContent>
+
+                {message.role === "assistant" &&
+                  answer &&
+                  (!isCurrentAssistant || status === "ready") && (
+                    <MessageActions>
+                      <MessageAction
+                        tooltip={copiedId === message.id ? "Copied" : "Copy answer"}
+                        onClick={() => void copyAnswer(message.id, answer)}
+                      >
+                        {copiedId === message.id ? <Check /> : <Copy />}
+                      </MessageAction>
+                    </MessageActions>
+                  )}
+              </Message>
+            );
+          })}
 
           {waiting && (
             <Message from="assistant" className="max-w-full">

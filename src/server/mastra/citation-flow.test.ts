@@ -9,7 +9,7 @@ import { MockLanguageModelV3, simulateReadableStream } from "ai/test";
 import { expect, it, vi } from "vitest";
 
 import { citationRegistry } from "~/app/_components/answer";
-import { textOf } from "~/app/_components/chat-text-message";
+import { textOf } from "~/app/_components/message-text";
 import { catalogInputProcessors } from "~/server/mastra/citation-processors";
 import {
   createNexusRequestContext,

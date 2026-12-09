@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 
-import { textOf } from "~/app/_components/chat-text-message";
+import { textOf } from "~/app/_components/message-text";
 import { MessageResponse } from "~/components/ai-elements/message-response";
 import { isSecureYouTubeVideoUrl } from "~/lib/youtube-url";
 import {
