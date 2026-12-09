@@ -1,7 +1,12 @@
+import { Agent } from "@mastra/core/agent";
+import { MockLanguageModelV3 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { createNexusRequestContext } from "~/server/mastra/request-context";
+import {
+  createNexusRequestContext,
+  nexusRequestContextSchema,
+} from "~/server/mastra/request-context";
 import { evidence } from "~/server/mastra/search-evidence.fixture";
 
 const mocks = vi.hoisted(() => ({ retrieve: vi.fn() }));
@@ -134,5 +139,57 @@ describe("searchCreatorCatalog", () => {
       topK: 5,
     });
     expect(result).toEqual({ evidence: [] });
+  });
+
+  it("returns invalid input to the model as an error so the agent can retry", async () => {
+    const usage = {
+      inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+      outputTokens: { total: 1, text: 1, reasoning: 0 },
+    };
+    const model = new MockLanguageModelV3({
+      doGenerate: [
+        {
+          content: [
+            {
+              type: "tool-call",
+              toolCallId: "call-1",
+              toolName: "searchCreatorCatalog",
+              input: JSON.stringify({ query: "" }),
+            },
+          ],
+          finishReason: { unified: "tool-calls", raw: undefined },
+          usage,
+          warnings: [],
+        },
+        {
+          content: [{ type: "text", text: "Let me try a real query." }],
+          finishReason: { unified: "stop", raw: undefined },
+          usage,
+          warnings: [],
+        },
+      ],
+    });
+    const agent = new Agent({
+      id: "search-tool-test",
+      name: "Search tool test",
+      instructions: "Search the catalog.",
+      model,
+      tools: { searchCreatorCatalog },
+      requestContextSchema: nexusRequestContextSchema,
+    });
+
+    await agent.generate("What did they say?", {
+      requestContext: executionContext().requestContext,
+      maxSteps: 2,
+    });
+
+    expect(mocks.retrieve).not.toHaveBeenCalled();
+    const toolResult = model.doGenerateCalls[1]?.prompt
+      .flatMap((message) => (message.role === "tool" ? message.content : []))
+      .find((part) => part.type === "tool-result");
+    expect(toolResult?.output).toMatchObject({
+      type: "error-text",
+      value: expect.stringContaining("Tool input validation failed for searchCreatorCatalog"),
+    });
   });
 });

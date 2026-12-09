@@ -1,4 +1,4 @@
-import { createTool } from "@mastra/core/tools";
+import { createTool, isValidationError } from "@mastra/core/tools";
 import { z } from "zod";
 
 import {
@@ -39,17 +39,22 @@ export const searchCreatorCatalog = createTool({
   inputSchema,
   outputSchema: catalogSearchResultSchema,
   requestContextSchema: nexusRequestContextSchema,
-  toModelOutput: ({ evidence, message }) => ({
-    type: "text",
-    value: evidence.length
-      ? evidence
-          .map(({ n, title, author, timestamp, text }) => {
-            const details = [author, timestamp].filter(Boolean).join(", ");
-            return `[${n}] ${title}${details ? ` — ${details}` : ""}\n${text}`;
-          })
-          .join("\n\n")
-      : (message ?? "No matching evidence was found."),
-  }),
+  // Mastra skips `execute` on invalid input and passes its validation error here instead.
+  toModelOutput: (output) => {
+    if (isValidationError(output)) return { type: "error-text", value: output.message };
+    const { evidence, message } = output;
+    return {
+      type: "text",
+      value: evidence.length
+        ? evidence
+            .map(({ n, title, author, timestamp, text }) => {
+              const details = [author, timestamp].filter(Boolean).join(", ");
+              return `[${n}] ${title}${details ? ` — ${details}` : ""}\n${text}`;
+            })
+            .join("\n\n")
+        : (message ?? "No matching evidence was found."),
+    };
+  },
   execute: async ({ query, creatorHandle }, { requestContext }) => {
     const userId = requestContext.get("userId");
     const hasSources = requestContext.get("hasSources");
