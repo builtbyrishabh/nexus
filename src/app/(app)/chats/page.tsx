@@ -126,7 +126,7 @@ function ThreadConversation({
 }: Pick<ComponentProps<typeof ChatConversation>, "threadId" | "seed" | "onSeedSent">) {
   const messagesQuery = api.chats.messages.useQuery(
     { threadId },
-    { enabled: !seed, staleTime: 0 },
+    { enabled: !seed, staleTime: 0, retry: false, trpc: { abortOnUnmount: true } },
   );
   const [initialMessages, setInitialMessages] =
     useState<ComponentProps<typeof ChatConversation>["initialMessages"]>();

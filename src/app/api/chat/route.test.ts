@@ -27,6 +27,7 @@ vi.mock("ai", async (importOriginal) => {
 vi.mock("~/server/mastra", () => ({
   mastra: mocks.mastra,
   nexusMemory: { createThread: mocks.createThread, saveMessages: mocks.saveMessages },
+  NEXUS_HISTORY_LIMIT: 20,
   NEXUS_MAX_STEPS: 30,
 }));
 vi.mock("~/server/chat/threads", async (importOriginal) => ({
@@ -108,7 +109,7 @@ describe("POST /api/chat", () => {
       version: "v7",
       params: {
         messages: [{ ...message, id, parts: [expect.objectContaining(message.parts[0])] }],
-        memory: { thread: threadId, resource: "user-1" },
+        memory: { thread: threadId, resource: "user-1", options: { lastMessages: 21 } },
         requestContext: expect.any(RequestContext),
         maxSteps: 30,
         abortSignal: req.signal,

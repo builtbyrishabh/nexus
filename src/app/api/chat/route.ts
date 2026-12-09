@@ -8,7 +8,7 @@ import { parseChatRequest } from "~/app/api/chat/request";
 import { CHAT_QUOTA_ERROR } from "~/lib/chat-limits";
 import { assertThreadOwner, messageStorageId } from "~/server/chat/threads";
 import { loadSourceLibrary } from "~/server/domain/source-library";
-import { mastra, nexusMemory, NEXUS_MAX_STEPS } from "~/server/mastra";
+import { mastra, nexusMemory, NEXUS_HISTORY_LIMIT, NEXUS_MAX_STEPS } from "~/server/mastra";
 import { createNexusRequestContext } from "~/server/mastra/request-context";
 import { consumeDailyQuota } from "~/server/usage-quota";
 
@@ -60,7 +60,12 @@ export async function POST(req: Request) {
     version: "v7",
     params: {
       messages: [scopedMessage],
-      memory: { thread: threadId, resource: userId },
+      memory: {
+        thread: threadId,
+        resource: userId,
+        // Recall also includes the current question that we just saved.
+        options: { lastMessages: NEXUS_HISTORY_LIMIT + 1 },
+      },
       requestContext,
       maxSteps: NEXUS_MAX_STEPS,
       abortSignal: req.signal,

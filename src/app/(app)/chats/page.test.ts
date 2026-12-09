@@ -1,57 +1,62 @@
 // @vitest-environment happy-dom
 
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { httpLink } from "@trpc/client";
 import type { UIMessage } from "ai";
 import { useQueryState } from "nuqs";
 import { NuqsTestingAdapter } from "nuqs/adapters/testing";
 import { act, createElement, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import SuperJSON from "superjson";
 import { expect, it, vi } from "vitest";
 
 import ChatsPage from "~/app/(app)/chats/page";
 import { TooltipProvider } from "~/components/ui/tooltip";
+import { api } from "~/trpc/react";
 
-const mocks = vi.hoisted(() => ({
-  history: vi.fn<(threadId: string) => Promise<UIMessage[]>>(),
-  setChats: vi.fn(),
-  invalidate: vi.fn(),
-}));
-
-vi.mock("~/trpc/react", () => ({
-  api: {
-    chats: {
-      messages: {
-        useQuery: ({ threadId }: { threadId: string }, options: { enabled: boolean; staleTime: number }) =>
-          useQuery({ ...options, queryKey: [threadId], queryFn: () => mocks.history(threadId) }),
-      },
-    },
-    imports: { sources: { useQuery: () => ({ data: [] }) } },
-    useUtils: () => ({
-      chats: {
-        list: { setData: mocks.setChats, invalidate: mocks.invalidate },
-        messages: { invalidate: mocks.invalidate },
-      },
-    }),
-  },
-}));
-
+vi.mock("~/server/api/root", () => ({}));
 vi.mock("~/app/_components/prompt-box", () => ({
   PromptBox: ({ onSubmit }: { onSubmit: (text: string) => void }) =>
     createElement("button", { onClick: () => onSubmit("First question") }, "Send"),
 }));
 
-it("waits for fresh history on return and never sends the seed again", async () => {
+it("discards in-flight history on return, never resends the seed, and falls back to cached history", async () => {
   const queryClient = new QueryClient();
   const container = document.createElement("div");
   const root = createRoot(container);
   let newThreadId: string | null = null;
   let reopenHistoryRequested = false;
+  let oldHistory: (() => void) | undefined;
+  let oldHistorySignal: AbortSignal | null | undefined;
   let reopenHistory: ((messages: UIMessage[]) => void) | undefined;
-  mocks.history.mockImplementation(async (threadId) => {
-    if (threadId !== newThreadId || !reopenHistoryRequested) return [];
-    return new Promise((resolve) => { reopenHistory = resolve; });
+  let historyUnavailable = false;
+  const trpcClient = api.createClient({
+    links: [httpLink({
+      url: "http://localhost/api/trpc",
+      transformer: SuperJSON,
+      fetch: async (input, init) => {
+        const url = new URL(String(input));
+        const response = (messages: UIMessage[]) =>
+          Response.json({ result: { data: SuperJSON.serialize(messages) } });
+        if (
+          !url.pathname.endsWith("/chats.messages") ||
+          url.searchParams.get("input") === SuperJSON.stringify({ threadId: "other" })
+        ) {
+          return response([]);
+        }
+        if (historyUnavailable) throw new Error("History unavailable");
+        if (!reopenHistoryRequested) {
+          oldHistorySignal = init?.signal;
+          return new Promise((resolve) => { oldHistory = () => resolve(response([])); });
+        }
+        return new Promise((resolve) => { reopenHistory = (messages) => resolve(response(messages)); });
+      },
+    })],
   });
-  const post = vi.fn().mockResolvedValue(new Response("Provider failed", { status: 500 }));
+  let finishPost: ((response: Response) => void) | undefined;
+  const post = vi.fn(() => new Promise<Response>((resolve) => {
+    finishPost = resolve;
+  }));
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", post);
 
@@ -72,27 +77,34 @@ it("waits for fresh history on return and never sends the seed again", async () 
   try {
     await act(async () => root.render(createElement(StrictMode, null,
       createElement(QueryClientProvider, { client: queryClient },
-        createElement(NuqsTestingAdapter, {
-          hasMemory: true,
-          onUrlUpdate: ({ searchParams }) => { newThreadId ??= searchParams.get("id"); },
-          children: createElement(TooltipProvider, null,
-            createElement(ThreadLinks),
-            createElement(ChatsPage),
-          ),
+        createElement(api.Provider, {
+          client: trpcClient,
+          queryClient,
+          children: createElement(NuqsTestingAdapter, {
+            hasMemory: true,
+            onUrlUpdate: ({ searchParams }) => { newThreadId ??= searchParams.get("id"); },
+            children: createElement(TooltipProvider, null,
+              createElement(ThreadLinks),
+              createElement(ChatsPage),
+            ),
+          }),
         }),
       ),
     )));
 
     await click("Send");
     expect(post).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toContain("Nexus couldn't finish that response.");
-    expect(container.textContent).not.toContain("Thinking…");
+    expect(oldHistory).toBeDefined();
 
     await click("Other chat");
     reopenHistoryRequested = true;
     await click("Reopen chat");
     expect(container.textContent).not.toContain("Send");
     expect(reopenHistory).toBeDefined();
+    expect(oldHistorySignal?.aborted).toBe(true);
+
+    await act(async () => oldHistory?.());
+    expect(container.textContent).not.toContain("Send");
 
     await act(async () => reopenHistory?.([{
       id: "saved-message",
@@ -105,8 +117,22 @@ it("waits for fresh history on return and never sends the seed again", async () 
     });
     expect(container.textContent?.match(/Thinking…/g)).toHaveLength(1);
     expect(post).toHaveBeenCalledTimes(1);
+
+    await click("Other chat");
+    historyUnavailable = true;
+    await click("Reopen chat");
+    await vi.waitFor(async () => {
+      await act(async () => undefined);
+      expect(container.textContent).toContain("First question");
+    });
+    expect(post).toHaveBeenCalledTimes(1);
   } finally {
-    await act(async () => root.unmount());
+    await act(async () => {
+      root.unmount();
+      oldHistory?.();
+      reopenHistory?.([]);
+      finishPost?.(new Response("Provider failed", { status: 500 }));
+    });
     queryClient.clear();
     vi.unstubAllGlobals();
   }
