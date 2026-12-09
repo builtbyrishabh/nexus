@@ -33,7 +33,11 @@ describe("telemetry privacy", () => {
       properties: {
         $current_url: url,
         $referrer: `https://example.com/sign-in?redirect_url=${encodeURIComponent(url)}`,
-        $web_vitals_LCP_event: { navigationURL: url, $current_url: url, unknown: sentinel },
+        $web_vitals_LCP_event: {
+          navigationURL: url,
+          $current_url: `data:text/plain,${sentinel}`,
+          unknown: sentinel,
+        },
         $set: { landing: url },
         $set_once: { first: url },
         relative: `/chats?q=${sentinel}#${sentinel}`,
@@ -47,7 +51,6 @@ describe("telemetry privacy", () => {
     expect(output.properties.$current_url).toBe("https://example.com/chats");
     expect(output.properties.$web_vitals_LCP_event).toEqual({
       navigationURL: "https://example.com/chats",
-      $current_url: "https://example.com/chats",
     });
     expect(output.properties).not.toHaveProperty("relative");
     expect(output.properties).not.toHaveProperty("$set");
@@ -117,6 +120,7 @@ describe("telemetry privacy", () => {
                   function: "load",
                   lineno: 10,
                   colno: 2,
+                  platform: "web:javascript",
                   chunk_id: "chunk-1",
                   pre_context: [sentinel],
                   context_line: sentinel,
@@ -150,6 +154,7 @@ describe("telemetry privacy", () => {
               function: "load",
               lineno: 10,
               colno: 2,
+              platform: "web:javascript",
               chunk_id: "chunk-1",
             },
           ],

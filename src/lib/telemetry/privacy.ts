@@ -138,8 +138,11 @@ function scrubValue(value: unknown): unknown {
   if (typeof value === "string") {
     try {
       const url = new URL(value);
-      // Non-hierarchical URLs (data:, javascript:, etc.) may themselves contain user text.
-      if (!url.host) return undefined;
+      // data: and javascript: URLs can carry user text. Other host-less values such as the
+      // SDK's "web:javascript" frame platform only look like URLs.
+      if (url.protocol === "data:" || url.protocol === "javascript:")
+        return undefined;
+      if (!url.host) return value;
       url.username = "";
       url.password = "";
       url.search = "";
