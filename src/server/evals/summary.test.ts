@@ -6,6 +6,14 @@ import {
   type CaseResult,
 } from "~/server/evals/summary";
 
+const usage = (costUsd: number, latencyMs: number) => ({
+  costUsd,
+  latencyMs,
+  inputTokens: 1000,
+  outputTokens: 100,
+  toolCalls: 1,
+});
+
 const answered = (
   id: string,
   faithfulness: number,
@@ -17,12 +25,23 @@ const answered = (
   refused: false,
   citationsValid: true,
   scores: { faithfulness, answerRelevancy, contextPrecision },
+  usage: usage(0.004, 5000),
 });
 
 const refusalCase = (id: string, refused: boolean): CaseResult => ({
   id,
   expectRefusal: true,
   refused,
+  citationsValid: true,
+  usage: usage(0.006, 8000),
+});
+
+const wronglyRefused = (id: string): CaseResult => ({
+  id,
+  expectRefusal: false,
+  refused: true,
+  citationsValid: false,
+  usage: usage(0.006, 8000),
 });
 
 describe("summarize", () => {
@@ -59,7 +78,7 @@ describe("summarize", () => {
     const s = summarize([
       answered("a", 0.9, 0.9, 0.9),
       refusalCase("should-refuse-but-answered", false),
-      { id: "should-answer-but-refused", expectRefusal: false, refused: true },
+      wronglyRefused("should-answer-but-refused"),
     ]);
     // 1 of 3 refusal decisions correct → 0.333, below the 1.0 bar.
     expect(s.refusalAccuracy).toBeCloseTo(1 / 3);
@@ -71,7 +90,7 @@ describe("summarize", () => {
     // Without this, a model that answers one case well and refuses the rest scores 100%.
     const s = summarize([
       answered("a", 0.9, 0.9, 0.9),
-      { id: "b", expectRefusal: false, refused: true }, // answerable, wrongly refused → 0
+      wronglyRefused("b"), // answerable, wrongly refused → 0
     ]);
     expect(s.scored).toBe(2); // both answerable cases are in the denominator
     expect(s.means.faithfulness).toBeCloseTo(0.45); // (0.9 + 0) / 2
@@ -88,6 +107,32 @@ describe("summarize", () => {
     expect(s.citationAccuracy).toBe(0);
     expect(s.failures).toContain("citationAccuracy");
     expect(s.passed).toBe(false);
+  });
+
+  it("fails on a malformed citation inside a refusal", () => {
+    const refusal = refusalCase("r", true);
+    refusal.citationsValid = false;
+
+    const s = summarize([answered("a", 0.9, 0.9, 0.9), refusal]);
+
+    expect(s.citationAccuracy).toBe(0.5);
+    expect(s.failures).toContain("citationAccuracy");
+  });
+
+  it("reports retrieval means, cost, and latency percentiles", () => {
+    const a = answered("a", 0.9, 0.9, 0.9);
+    a.retrieval = { recall: 1, reciprocalRank: 1 };
+    const b = answered("b", 0.9, 0.9, 0.9);
+    b.retrieval = { recall: 0.5, reciprocalRank: 0.5 };
+
+    const s = summarize([a, b, refusalCase("r", true)]);
+
+    expect(s.retrieval).toEqual({ recall: 0.75, mrr: 0.75, graded: 2 });
+    expect(s.cost.totalUsd).toBeCloseTo(0.014);
+    expect(s.cost.usdPerCase).toBeCloseTo(0.014 / 3);
+    expect(s.cost.p50Ms).toBe(5000);
+    expect(s.cost.p95Ms).toBe(8000);
+    expect(s.toolCallsPerCase).toBe(1);
   });
 
   it("does not divide by zero when every case is a refusal", () => {

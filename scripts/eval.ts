@@ -1,24 +1,64 @@
 import "./_env";
 
 import { env } from "~/env";
-import { runEvalSuite } from "~/server/evals/run";
-import { AXES, type CaseResult, type EvalSummary } from "~/server/evals/summary";
+import { runEvalSuite, runRetrievalSuite } from "~/server/evals/run";
+import type { RankScores } from "~/server/evals/retrieval";
+import {
+  AXES,
+  type CaseCost,
+  type CaseResult,
+  type CostSummary,
+  type EvalSummary,
+  type RetrievalSummary,
+} from "~/server/evals/summary";
+import { ANSWER_TOP_K } from "~/server/mastra/search-tool";
 
 const LABEL_WIDTH = 17;
 const pct = (value: number) => `${(value * 100).toFixed(1)}%`;
+const usd = (value: number) => `$${value.toFixed(4)}`;
+const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 const row = (label: string, value: string) =>
   console.log(`  ${label.padEnd(LABEL_WIDTH)} ${value}`);
+
+function printRetrieval(retrieval: RetrievalSummary): void {
+  row(`recall@${ANSWER_TOP_K}`, `${pct(retrieval.recall)} (${retrieval.graded} cases)`);
+  row("MRR", retrieval.mrr.toFixed(3));
+}
+
+function printCost(cost: CostSummary): void {
+  row("$/case", `${usd(cost.usdPerCase)} (total ${usd(cost.totalUsd)})`);
+  row("latency p50/p95", `${secs(cost.p50Ms)} / ${secs(cost.p95Ms)}`);
+}
 
 function printSummary(summary: EvalSummary): void {
   for (const axis of AXES) row(axis.label, pct(summary.means[axis.key]));
   row("refusal accuracy", pct(summary.refusalAccuracy));
   row("citation accuracy", pct(summary.citationAccuracy));
+  printRetrieval(summary.retrieval);
+  printCost(summary.cost);
+  row(
+    "tokens/case",
+    `${Math.round(summary.inputTokensPerCase)} in · ${Math.round(summary.outputTokensPerCase)} out`,
+  );
+  row("searches/case", summary.toolCallsPerCase.toFixed(2));
+  console.log("  (cost is the production path: agent, rerank, embedding; judges excluded)");
   console.log(
     `  graded ${summary.scored}/${summary.total} · ${summary.passed ? "PASS ✓" : `FAIL ✗ (${summary.failures.join(", ")})`}`,
   );
 }
 
-function printCases(results: CaseResult[]): void {
+/** One line per case: what it cost, how long it took, and what it retrieved. */
+function caseLine(
+  result: CaseCost & { id: string; retrieval?: RankScores },
+  details = "",
+): string {
+  const retrieval = result.retrieval
+    ? ` recall=${result.retrieval.recall.toFixed(2)} rr=${result.retrieval.reciprocalRank.toFixed(2)}`
+    : "";
+  return `▸ ${result.id} · ${usd(result.costUsd)} ${secs(result.latencyMs)}${details}${retrieval}`;
+}
+
+function printCases(results: CaseResult[], verbose: boolean): void {
   for (const result of results) {
     const decision = result.expectRefusal
       ? result.refused
@@ -27,17 +67,25 @@ function printCases(results: CaseResult[]): void {
       : result.refused
         ? "REFUSED ✗ (expected answer)"
         : "answered ✓";
+    const citations = result.citationsValid ? "" : " CITATIONS ✗";
     const scores = result.scores
-      ? AXES.map(
+      ? ` ${AXES.map(
           (axis) =>
             `${axis.label.split(" ").pop()}=${result.scores![axis.key].toFixed(2)}`,
-        ).join(" ")
+        ).join(" ")}`
       : "";
-    console.log(`\n▸ ${result.id} · ${decision} ${scores}`);
+    const { inputTokens, outputTokens, toolCalls } = result.usage;
+    console.log(
+      caseLine(
+        { ...result, ...result.usage },
+        ` ${inputTokens}+${outputTokens} tok ${toolCalls} search · ${decision}${citations}${scores}`,
+      ),
+    );
+    if (!verbose) continue;
     for (const citation of result.citations ?? []) {
       console.log(`    [${citation.timestamp ?? "—"}] ${citation.title}`);
     }
-    console.log(`  ${(result.answer ?? "").replace(/\n+/g, "\n  ")}`);
+    console.log(`  ${(result.answer ?? "").replace(/\n+/g, "\n  ")}\n`);
   }
 }
 
@@ -45,12 +93,20 @@ async function main() {
   if (!env.EVAL_USER_ID) {
     throw new Error("EVAL_USER_ID is not set");
   }
-  const verbose = process.argv.slice(2).includes("--verbose");
+  const args = process.argv.slice(2);
+
+  if (args.includes("--retrieval")) {
+    console.log("Running retrieval-only golden set (no agent, no judge)…");
+    const { results, summary } = await runRetrievalSuite({ userId: env.EVAL_USER_ID });
+    for (const result of results) console.log(caseLine(result));
+    printRetrieval(summary);
+    printCost(summary.cost);
+    process.exit(0);
+  }
+
   console.log("Running golden set…");
-  const { results, summary } = await runEvalSuite({
-    userId: env.EVAL_USER_ID,
-  });
-  if (verbose) printCases(results);
+  const { results, summary } = await runEvalSuite({ userId: env.EVAL_USER_ID });
+  printCases(results, args.includes("--verbose"));
   printSummary(summary);
   process.exit(summary.passed ? 0 : 1);
 }
