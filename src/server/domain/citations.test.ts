@@ -17,8 +17,9 @@ describe("numbered citation markers", () => {
     );
   });
 
-  it("preserves links, bracketed years, zero, and incomplete markers", () => {
-    const text = "Link [1](https://example.com), year [2023], zero [0], and partial [1";
+  it("preserves links, bracketed years, zero, code, and incomplete markers", () => {
+    const text =
+      "Link [1](https://example.com), year [2023], zero [0], code `values[1]`,\n```\nlist[2]\n```\nand partial [1";
 
     expect(parseCitations(text)).toEqual([]);
     expect(stripCitations(text)).toBe(text);

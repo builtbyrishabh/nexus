@@ -44,15 +44,18 @@ export const catalogSearchResultSchema = z.object({
 
 export type CatalogEvidence = z.infer<typeof catalogEvidenceSchema>;
 
-const numberedCitation = /\[([1-9]\d{0,2})\](?!\()/g;
+// Code spans and fences (unclosed ones run to the end) match first so their brackets are skipped.
+const numberedCitation = /```[\s\S]*?(?:```|$)|`[^`\n]*`|\[([1-9]\d{0,2})\](?!\()/g;
 
-/** Locate complete numbered markers in reading order, leaving Markdown links alone. */
+/** Locate complete numbered markers in reading order, leaving Markdown links and code alone. */
 export function parseCitations(text: string) {
-  return Array.from(text.matchAll(numberedCitation), (match) => ({
-    n: Number(match[1]),
-    start: match.index,
-    end: match.index + match[0].length,
-  }));
+  return Array.from(text.matchAll(numberedCitation))
+    .filter((match) => match[1])
+    .map((match) => ({
+      n: Number(match[1]),
+      start: match.index,
+      end: match.index + match[0].length,
+    }));
 }
 
 /** Replace markers, exposing the text between them with trailing horizontal space removed. */
