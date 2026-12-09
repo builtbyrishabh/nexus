@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -37,7 +36,8 @@ export function ErrorRecovery({
             Try again
           </Button>
           <Button asChild variant="outline" className="min-h-11 px-4">
-            <Link href="/chats">Go to chats</Link>
+            {/* A full load leaves the boundary even when the error happened on /chats. */}
+            <a href="/chats">Go to chats</a>
           </Button>
         </div>
       </div>

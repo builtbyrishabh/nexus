@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  captureImmediate: vi.fn(), committed: false,
+  captureImmediate: vi.fn(), committed: false, committedAtCapture: undefined as boolean | undefined,
   returning: vi.fn(), set: vi.fn(),
 }));
 vi.mock("server-only", () => ({}));
@@ -24,10 +24,11 @@ it("commits completion before reporting, and SDK failure cannot fail or retry th
     return [{ userId: "user-1" }];
   });
   mocks.captureImmediate.mockImplementation(async () => {
-    expect(mocks.committed).toBe(true);
+    mocks.committedAtCapture = mocks.committed;
     throw new Error("PostHog offline");
   });
   await expect(completeImport("import-1")).resolves.toBeUndefined();
+  expect(mocks.committedAtCapture).toBe(true);
   expect(mocks.set).toHaveBeenCalledExactlyOnceWith({ status: "completed", error: null, finishedAt: expect.any(Date) });
   expect(mocks.captureImmediate).toHaveBeenCalledExactlyOnceWith({
     distinctId: "user-1", event: "import_finished",

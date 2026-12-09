@@ -13,7 +13,8 @@ if (env.NEXT_PUBLIC_POSTHOG_KEY) {
     api_host: env.NEXT_PUBLIC_POSTHOG_HOST,
     persistence: "memory",
     capture_pageview: "history_change",
-    capture_performance: { web_vitals: true },
+    // Only the plain web-vitals bundle is imported; attribution would need a remote script.
+    capture_performance: { web_vitals: true, web_vitals_attribution: false },
     capture_exceptions: {
       capture_unhandled_errors: true,
       capture_unhandled_rejections: true,

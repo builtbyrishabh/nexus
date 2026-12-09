@@ -13,10 +13,17 @@ beforeEach(() => { vi.clearAllMocks(); mocks.tasks.length = 0; });
 
 describe("native chat terminal callbacks", () => {
   it.each(["completed", "aborted", "failed"] as const)("reports %s exactly once", async (outcome) => {
+    const clock = vi.spyOn(performance, "now");
     const controller = new AbortController();
+    clock.mockReturnValue(1_000);
     const telemetry = answerTelemetry("user", "thread", "client-turn", controller.signal);
+    clock.mockReturnValue(1_200);
     telemetry.onChunk({ type: "tool-call" });
+    clock.mockReturnValue(1_300);
     telemetry.onChunk({ type: "text-delta" });
+    clock.mockReturnValue(1_700);
+    telemetry.onChunk({ type: "text-delta" });
+    clock.mockReturnValue(2_000);
     if (outcome === "completed") telemetry.onFinish();
     if (outcome === "failed") telemetry.onError({ error: new Error("private") });
     if (outcome === "aborted") { controller.abort(); telemetry.onAbort(); }
@@ -26,10 +33,11 @@ describe("native chat terminal callbacks", () => {
       event: "chat_answer_finished",
       properties: {
         thread_id: "thread", turn_id: "client-turn", outcome,
-        duration_ms: expect.any(Number), time_to_first_text_ms: expect.any(Number),
+        duration_ms: 1_000, time_to_first_text_ms: 300,
       },
     });
     expect(mocks.captureException).toHaveBeenCalledTimes(outcome === "failed" ? 1 : 0);
+    clock.mockRestore();
   });
 
   it("classifies an error after a client abort as aborted, without inventing first text", async () => {

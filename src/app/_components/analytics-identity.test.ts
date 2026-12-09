@@ -1,18 +1,21 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   auth: { isLoaded: false, userId: undefined as string | null | undefined },
   identify: vi.fn(), reset: vi.fn(),
+  load: vi.fn(),
 }));
 vi.mock("@clerk/nextjs", () => ({ useAuth: () => mocks.auth }));
 vi.mock("~/env", () => ({ env: { NEXT_PUBLIC_POSTHOG_KEY: "phc_test" } }));
-vi.mock("~/lib/telemetry/client", () => ({ getPostHog: async () => ({ identify: mocks.identify, reset: mocks.reset }) }));
+vi.mock("~/lib/telemetry/client", () => ({ getPostHog: () => mocks.load() }));
 
 import { AnalyticsIdentity } from "~/app/_components/analytics-identity";
 
+const sdk = () => ({ identify: mocks.identify, reset: mocks.reset });
+beforeEach(() => mocks.load.mockImplementation(async () => sdk()));
 afterEach(() => vi.clearAllMocks());
 
 it("waits for Clerk, identifies only IDs, and resets before switching users and on sign-out", async () => {
@@ -36,6 +39,22 @@ it("waits for Clerk, identifies only IDs, and resets before switching users and 
     await render(true, null);
     expect(mocks.reset).toHaveBeenCalledTimes(2);
     expect(mocks.identify).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("does not identify a user who signed out while the SDK was still loading", async () => {
+  let resolve!: (value: ReturnType<typeof sdk>) => void;
+  mocks.load.mockReturnValueOnce(new Promise((done) => (resolve = done)));
+  const root = createRoot(document.createElement("div"));
+  try {
+    mocks.auth = { isLoaded: true, userId: "user-A" };
+    await act(async () => root.render(createElement(AnalyticsIdentity)));
+    mocks.auth = { isLoaded: true, userId: null };
+    await act(async () => root.render(createElement(AnalyticsIdentity)));
+    await act(async () => resolve(sdk()));
+    expect(mocks.identify).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
   }

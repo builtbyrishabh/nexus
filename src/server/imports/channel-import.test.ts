@@ -1,5 +1,5 @@
 vi.mock("server-only", () => ({}));
-vi.mock("next/server", () => ({ after: vi.fn() }));
+vi.mock("next/server", () => ({ after: (task: () => unknown) => task() }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => {
 
   return {
     db,
+    captureEvent: vi.fn(),
     discover: vi.fn(),
     itemsQuery,
     start: vi.fn(),
@@ -44,6 +45,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("~/server/db", () => ({ db: mocks.db }));
 vi.mock("workflow/api", () => ({ start: mocks.start }));
+vi.mock("~/server/telemetry", () => ({ captureEvent: mocks.captureEvent }));
 vi.mock("~/server/ingest/youtube-loader", () => ({
   discoverYoutubeChannel: mocks.discover,
 }));
@@ -159,6 +161,10 @@ describe("channel import launch", () => {
     await expect(launchChannelImport("job-1", "user-1")).resolves.toBeUndefined();
 
     expect(mocks.updates).toEqual([{ workflowRunId: "run-1" }]);
+    expect(mocks.captureEvent).toHaveBeenCalledExactlyOnceWith("user-1", {
+      event: "import_started",
+      properties: { import_id: "job-1", run_id: "run-1" },
+    });
     log.mockRestore();
   });
 
@@ -172,5 +178,6 @@ describe("channel import launch", () => {
     expect(mocks.updates).toEqual([
       expect.objectContaining({ status: "failed", error: "queue unavailable" }),
     ]);
+    expect(mocks.captureEvent).not.toHaveBeenCalled();
   });
 });
