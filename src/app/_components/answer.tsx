@@ -1,72 +1,64 @@
 "use client";
 
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
-import { type ComponentProps, useEffect, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
+import { textOf } from "~/app/_components/chat-text-message";
 import { MessageResponse } from "~/components/ai-elements/message-response";
+import { isSecureYouTubeVideoUrl } from "~/lib/youtube-url";
 import {
   catalogSearchResultSchema,
+  mapCitations,
+  parseCitations,
   type CatalogEvidence,
 } from "~/server/domain/citations";
 
-/** Index completed native search-tool outputs once for the whole conversation. */
+/** Index completed search outputs from this assistant message. */
 export function citationRegistry(
-  messages: UIMessage[],
-): ReadonlyMap<string, CatalogEvidence> {
-  const citations = new Map<string, CatalogEvidence>();
+  message: UIMessage,
+): ReadonlyMap<number, CatalogEvidence> {
+  const citations = new Map<number, CatalogEvidence>();
+  if (message.role !== "assistant") return citations;
 
-  for (const message of messages) {
-    if (message.role !== "assistant") continue;
-    for (const part of message.parts) {
-      if (
-        !isToolUIPart(part) ||
-        getToolName(part) !== "searchCreatorCatalog" ||
-        part.state !== "output-available"
-      ) {
-        continue;
-      }
+  for (const part of message.parts) {
+    if (
+      !isToolUIPart(part) ||
+      getToolName(part) !== "searchCreatorCatalog" ||
+      part.state !== "output-available"
+    ) {
+      continue;
+    }
 
-      const result = catalogSearchResultSchema.safeParse(part.output);
-      if (!result.success) continue;
-      for (const evidence of result.data.evidence) {
-        const existing = citations.get(evidence.citationId);
-        if (!existing) {
-          citations.set(evidence.citationId, evidence);
-          continue;
-        }
-
-        citations.set(evidence.citationId, {
-          ...existing,
-          rawText: existing.rawText ?? evidence.rawText,
-          context: existing.context ?? evidence.context,
-          author: existing.author ?? evidence.author,
-        });
-      }
+    const result = catalogSearchResultSchema.safeParse(part.output);
+    if (!result.success) continue;
+    for (const evidence of result.data.evidence) {
+      if (!citations.has(evidence.n)) citations.set(evidence.n, evidence);
     }
   }
 
   return citations;
 }
 
-/** Plain answer text for the clipboard; citation markers are UI metadata, not prose. */
-export function copyableAnswerText(text: string): string {
-  return text.replace(/\s*\[cite:[^\]\s]+\]/g, "");
-}
-
-/** Resolve only the unique evidence IDs actually referenced by one answer. */
+/** Resolve cited chunks in order of first mention. */
 export function citedSources(
   text: string,
-  citations: ReadonlyMap<string, CatalogEvidence>,
+  citations: ReadonlyMap<number, CatalogEvidence>,
 ): CatalogEvidence[] {
   const sources: CatalogEvidence[] = [];
   const seen = new Set<string>();
 
-  for (const marker of text.matchAll(/\[cite:([^\]\s]+)\]/g)) {
-    const citationId = marker[1]!;
-    if (seen.has(citationId)) continue;
-    const citation = citations.get(citationId);
-    if (!citation) continue;
-    seen.add(citationId);
+  for (const { n } of parseCitations(text)) {
+    const citation = citations.get(n);
+    if (!citation || seen.has(citation.citationId)) continue;
+    seen.add(citation.citationId);
     sources.push(citation);
   }
 
@@ -76,7 +68,7 @@ export function citedSources(
 export type CitedSourceGroup = {
   key: string;
   title: string;
-  author?: string | null;
+  author: string | null;
   citations: CatalogEvidence[];
 };
 
@@ -241,15 +233,9 @@ export function SourceDetail({
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             Transcript excerpt
           </h3>
-          {citation.rawText ? (
-            <blockquote className="border-l-2 border-primary pl-4 text-sm leading-relaxed text-foreground">
-              {citation.rawText}
-            </blockquote>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              Transcript excerpt unavailable for this older message.
-            </p>
-          )}
+          <blockquote className="border-l-2 border-primary pl-4 text-sm leading-relaxed text-foreground">
+            {citation.rawText}
+          </blockquote>
 
           {citation.context && (
             <>
@@ -265,14 +251,16 @@ export function SourceDetail({
             </>
           )}
 
-          <a
-            href={citation.url}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-6 flex min-h-11 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground no-underline"
-          >
-            Watch on YouTube{citation.timestamp ? ` at ${citation.timestamp}` : ""} ↗
-          </a>
+          {isSecureYouTubeVideoUrl(citation.url) && (
+            <a
+              href={citation.url}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-6 flex min-h-11 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground no-underline"
+            >
+              Watch on YouTube{citation.timestamp ? ` at ${citation.timestamp}` : ""} ↗
+            </a>
+          )}
         </div>
       </aside>
     </dialog>
@@ -280,18 +268,17 @@ export function SourceDetail({
 }
 
 /** One assistant answer with its cited-only footer and on-demand source detail. */
-export function CitedAnswer({
-  text,
-  citations,
+export const CitedAnswer = memo(function CitedAnswer({
+  message,
   showSources = true,
 }: {
-  text: string;
-  citations: ReadonlyMap<string, CatalogEvidence>;
+  message: UIMessage;
   showSources?: boolean;
 }) {
   const [selectedSource, setSelectedSource] =
     useState<CatalogEvidence | null>(null);
-  const sources = citedSources(text, citations);
+  const text = textOf(message);
+  const citations = citationRegistry(message);
 
   return (
     <>
@@ -301,7 +288,10 @@ export function CitedAnswer({
         onCitationClick={setSelectedSource}
       />
       {showSources && (
-        <SourcesFooter sources={sources} onSourceClick={setSelectedSource} />
+        <SourcesFooter
+          sources={citedSources(text, citations)}
+          onSourceClick={setSelectedSource}
+        />
       )}
       {selectedSource && (
         <SourceDetail
@@ -311,74 +301,81 @@ export function CitedAnswer({
       )}
     </>
   );
+});
+
+const CitationContext = createContext<{
+  sources: CatalogEvidence[];
+  onCitationClick?: (citation: CatalogEvidence) => void;
+} | null>(null);
+const CITATION_PREFIX = "https://nexus.local/citation/";
+const partialCitationRemend = { links: false, images: false };
+
+function AnswerLink({
+  href,
+  children,
+}: ComponentProps<"a"> & { node?: unknown }) {
+  const context = useContext(CitationContext);
+  if (context && href?.startsWith(CITATION_PREFIX)) {
+    const citationNumber = Number(href.slice(CITATION_PREFIX.length));
+    const citation = context.sources[citationNumber - 1];
+    if (citation) {
+      return (
+        <button
+          type="button"
+          onClick={() => context.onCitationClick?.(citation)}
+          className="mx-0.5 inline-grid size-5 place-items-center rounded-md border-0 bg-primary/10 p-0 align-text-top text-xs font-semibold text-primary hover:bg-primary/15"
+          aria-label={`Open source ${citationNumber}`}
+          title={citation.title}
+        >
+          {children}
+        </button>
+      );
+    }
+  }
+
+  return children;
 }
 
-/** Render stable citation IDs as compact controls while leaving ordinary prose untouched. */
+const answerComponents = { a: AnswerLink };
+
+/**
+ * Render citation chips in order of first mention within the answer. Adjacent markers for the
+ * same source collapse into one chip.
+ */
 export function AnswerText({
   text,
   citations,
   onCitationClick,
 }: {
   text: string;
-  citations: ReadonlyMap<string, CatalogEvidence>;
+  citations: ReadonlyMap<number, CatalogEvidence>;
   onCitationClick?: (citation: CatalogEvidence) => void;
 }) {
+  const context = { sources: citedSources(text, citations), onCitationClick };
   const citationNumbers = new Map(
-    citedSources(text, citations).map((citation, index) => [
-      citation.citationId,
-      index + 1,
-    ]),
+    context.sources.map((citation, index) => [citation.citationId, index + 1]),
   );
-  const citationPrefix = "https://nexus.local/citation/";
-  const markdown = text.replace(/\s*\[cite:([^\]\s]+)\]/g, (_marker, id: string) => {
-    const citation = citations.get(id);
-    const number = citation ? citationNumbers.get(citation.citationId) : undefined;
-    return citation && number
-      ? `[${number}](${citationPrefix}${encodeURIComponent(id)})`
-      : "";
+  let previousNumber: number | undefined;
+  const markdown = mapCitations(text, (n, precedingText) => {
+    if (precedingText) previousNumber = undefined;
+    const citation = citations.get(n);
+    const number = citation && citationNumbers.get(citation.citationId);
+    if (!number || number === previousNumber) return "";
+    previousNumber = number;
+    return `[${number}](${CITATION_PREFIX}${number})`;
   });
-
-  function AnswerLink({
-    href,
-    children,
-    node: _node,
-    ...props
-  }: ComponentProps<"a"> & { node?: unknown }) {
-    if (href?.startsWith(citationPrefix)) {
-      const citationId = decodeURIComponent(href.slice(citationPrefix.length));
-      const citation = citations.get(citationId);
-      const citationNumber = citation
-        ? citationNumbers.get(citation.citationId)
-        : undefined;
-      if (citation && citationNumber) {
-        return (
-          <button
-            type="button"
-            onClick={() => onCitationClick?.(citation)}
-            className="mx-0.5 inline-grid size-5 place-items-center rounded-md border-0 bg-primary/10 p-0 align-text-top text-xs font-semibold text-primary hover:bg-primary/15"
-            aria-label={`Open source ${citationNumber}`}
-            title={citation.title}
-          >
-            {children}
-          </button>
-        );
-      }
-    }
-
-    return (
-      <a href={href} target="_blank" rel="noreferrer" {...props}>
-        {children}
-      </a>
-    );
-  }
+  // Keep Streamdown from completing a citation in progress as a Markdown link.
+  const remend = /\[[1-9]\d{0,2}$/.test(text) ? partialCitationRemend : undefined;
 
   return (
-    <MessageResponse
-      key={[...citationNumbers.keys()].join(":")}
-      className="min-w-0 [overflow-wrap:anywhere] text-[0.975rem] leading-7 [&_[data-streamdown=table]]:max-w-full"
-      components={{ a: AnswerLink }}
-    >
-      {markdown}
-    </MessageResponse>
+    <CitationContext value={context}>
+      <MessageResponse
+        className="min-w-0 [overflow-wrap:anywhere] text-[0.975rem] leading-7 [&_[data-streamdown=table]]:max-w-full"
+        components={answerComponents}
+        remend={remend}
+      >
+        {markdown}
+      </MessageResponse>
+    </CitationContext>
   );
 }

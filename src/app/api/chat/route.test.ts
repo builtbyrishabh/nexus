@@ -7,7 +7,6 @@ const mocks = vi.hoisted(() => ({
   assertThreadOwner: vi.fn(),
   loadSourceLibrary: vi.fn(),
   handleChatStream: vi.fn(),
-  createUIMessageStream: vi.fn(() => ({ legacy: true })),
   createUIMessageStreamResponse: vi.fn(() => new Response("stream")),
   stream: new ReadableStream(),
   mastra: { id: "mastra" },
@@ -20,7 +19,6 @@ vi.mock("ai", async (importOriginal) => {
   const actual = await importOriginal<typeof import("ai")>();
   return {
     ...actual,
-    createUIMessageStream: mocks.createUIMessageStream,
     createUIMessageStreamResponse: mocks.createUIMessageStreamResponse,
   };
 });
@@ -28,9 +26,11 @@ vi.mock("~/server/mastra", () => ({
   mastra: mocks.mastra,
   NEXUS_MAX_STEPS: 30,
 }));
-vi.mock("~/server/chat/threads", () => ({
+vi.mock("~/server/chat/threads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/server/chat/threads")>()),
   assertThreadOwner: mocks.assertThreadOwner,
 }));
+vi.mock("server-only", () => ({}));
 vi.mock("~/server/domain/source-library", () => ({
   loadSourceLibrary: mocks.loadSourceLibrary,
 }));
@@ -50,7 +50,7 @@ const message = {
 function request() {
   return new Request("http://localhost/api/chat", {
     method: "POST",
-    body: JSON.stringify({ message, threadId }),
+    body: JSON.stringify({ message, threadId, userId: "untrusted-user" }),
     headers: { "content-type": "application/json" },
   });
 }
@@ -82,7 +82,7 @@ describe("POST /api/chat", () => {
       agentId: "nexus",
       version: "v7",
       params: {
-        messages: [message],
+        messages: [{ ...message, id: `nexus:user-1:${threadId}:${message.id}` }],
         memory: { thread: threadId, resource: "user-1" },
         requestContext: expect.any(RequestContext),
         maxSteps: 30,
@@ -120,6 +120,7 @@ describe("POST /api/chat", () => {
     const response = await POST(request());
 
     expect(response.status).toBe(404);
+    expect(mocks.consumeDailyQuota).not.toHaveBeenCalled();
     expect(mocks.loadSourceLibrary).not.toHaveBeenCalled();
     expect(mocks.handleChatStream).not.toHaveBeenCalled();
   });

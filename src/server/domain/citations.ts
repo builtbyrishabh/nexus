@@ -2,17 +2,36 @@ import { z } from "zod";
 
 import type { Evidence } from "~/server/domain/types";
 
+const MAX_CITATION_NUMBER = 999;
+
+/** One counter per answer, shared by every search in the agent run. */
+export class CitationCounter {
+  #next = 1;
+
+  /** Reserve a contiguous range synchronously and return its first number. */
+  reserve(count: number): number {
+    const first = this.#next;
+    if (first + count - 1 > MAX_CITATION_NUMBER) {
+      throw new RangeError(
+        `Search evidence exceeds ${MAX_CITATION_NUMBER} citations for one answer`,
+      );
+    }
+    this.#next += count;
+    return first;
+  }
+}
+
 export const catalogEvidenceSchema = z.object({
+  n: z.number().int().min(1).max(MAX_CITATION_NUMBER),
   citationId: z.string().min(1),
-  /** Model-ready evidence retained for persisted payload compatibility. */
+  /** Model-ready evidence with the retrieval context blurb. */
   text: z.string(),
-  /** Exact source text for user-visible quoting. Missing on older persisted payloads. */
-  rawText: z.string().optional(),
+  /** Exact source text for user-visible quoting. */
+  rawText: z.string(),
   /** Generated retrieval context, displayed separately and never presented as a quote. */
   context: z.string().optional(),
   title: z.string(),
-  // Optional for citation payloads persisted before author attribution shipped.
-  author: z.string().nullable().optional(),
+  author: z.string().nullable(),
   url: z.string().url(),
   startSec: z.number().nonnegative().optional(),
   timestamp: z.string().optional(),
@@ -24,7 +43,40 @@ export const catalogSearchResultSchema = z.object({
 });
 
 export type CatalogEvidence = z.infer<typeof catalogEvidenceSchema>;
-export type CatalogSearchResult = z.infer<typeof catalogSearchResultSchema>;
+
+// Code spans and fences (unclosed ones run to the end) match first so their brackets are skipped.
+const numberedCitation = /```[\s\S]*?(?:```|$)|`[^`\n]*`|\[([1-9]\d{0,2})\](?!\()/g;
+
+/** Locate complete numbered markers in reading order, leaving Markdown links and code alone. */
+export function parseCitations(text: string) {
+  return Array.from(text.matchAll(numberedCitation))
+    .filter((match) => match[1])
+    .map((match) => ({
+      n: Number(match[1]),
+      start: match.index,
+      end: match.index + match[0].length,
+    }));
+}
+
+/** Replace markers, exposing the text between them with trailing horizontal space removed. */
+export function mapCitations(
+  text: string,
+  render: (n: number, precedingText: string) => string,
+): string {
+  let result = "";
+  let cursor = 0;
+  for (const { n, start, end } of parseCitations(text)) {
+    const precedingText = text.slice(cursor, start).replace(/[ \t]+$/, "");
+    result += precedingText + render(n, precedingText);
+    cursor = end;
+  }
+  return result + text.slice(cursor);
+}
+
+/** Remove citation markers when copying an answer or recalling it as model context. */
+export function stripCitations(text: string): string {
+  return mapCitations(text, () => "");
+}
 
 /** Seconds → "m:ss" or "h:mm:ss". */
 export function formatTimestamp(totalSec: number): string {
@@ -52,10 +104,11 @@ export function evidenceText(e: Evidence): string {
   return e.context ? `Context: ${e.context}\n${e.text}` : e.text;
 }
 
-/** Convert one retrieval result into the tool output shared by the model and citation UI. */
-export function toCatalogEvidence(evidence: Evidence): CatalogEvidence {
+/** Attach an answer-local number and source details to a retrieval result. */
+export function toCatalogEvidence(evidence: Evidence, n: number): CatalogEvidence {
   const startSec = evidence.locator?.startSec;
   return {
+    n,
     citationId: evidence.chunkId,
     text: evidenceText(evidence),
     rawText: evidence.excerpt,

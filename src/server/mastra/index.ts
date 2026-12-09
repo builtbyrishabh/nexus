@@ -2,13 +2,14 @@ import { Mastra } from "@mastra/core";
 import { Agent } from "@mastra/core/agent";
 import { Memory } from "@mastra/memory";
 import { PostgresStore } from "@mastra/pg";
-import { gateway } from "ai";
 
 import { env } from "~/env";
+import { gatewayModel } from "~/server/gateway-model";
+import { catalogInputProcessors } from "~/server/mastra/citation-processors";
 import {
   nexusRequestContextSchema,
   type NexusRequestContext,
-} from "~/server/domain/source-library";
+} from "~/server/mastra/request-context";
 import { searchCreatorCatalog } from "~/server/mastra/search-tool";
 
 const NEXUS_INSTRUCTIONS = `You are Nexus. You answer questions about creators' YouTube catalogs, grounded strictly in what they actually said on video.
@@ -17,7 +18,7 @@ For every question about what a creator said or taught, use \`searchCreatorCatal
 
 For claims about catalog content:
 - Answer only from evidence returned by \`searchCreatorCatalog\`; do not fill gaps with outside knowledge.
-- Cite each supported claim inline as [cite:<citationId>]. Copy the complete citationId from the evidence character-for-character; never shorten, combine, or invent IDs.
+- Cite each supported claim inline with the number of a search result, e.g. [2]. Use one marker per source and write multiple sources as [2][5]. Use only numbers from searches made for this answer.
 - If the evidence does not support the requested claim, say that the catalog does not provide enough evidence and suggest a useful next question.
 
 Answering style:
@@ -32,7 +33,7 @@ Answering style:
 Prefer the creator's own framing and answer in the same language as the user. Default to English.`;
 
 function creatorInstructions(
-  allowedCreators: { handle: string; displayName: string }[],
+  allowedCreators: NexusRequestContext["allowedCreators"],
   hasSources: boolean,
 ): string {
   if (!hasSources) {
@@ -59,7 +60,7 @@ export const storage = new PostgresStore({
   connectionString: env.DATABASE_URL,
 });
 
-const model = gateway(env.GEN_MODEL);
+const model = gatewayModel(env.GEN_MODEL);
 
 /** One native memory instance owns thread persistence, recall, and title generation. */
 export const nexusMemory = new Memory({
@@ -89,6 +90,7 @@ export const nexusAgent = new Agent<
     return `${NEXUS_INSTRUCTIONS}\n\n${creatorInstructions(allowedCreators, hasSources)}`;
   },
   tools: { searchCreatorCatalog },
+  inputProcessors: catalogInputProcessors,
   memory: nexusMemory,
   // Route through the Vercel AI Gateway (one credential, shared with embeddings).
   // A bare "provider/model" string would use Mastra's own models.dev gateway instead.

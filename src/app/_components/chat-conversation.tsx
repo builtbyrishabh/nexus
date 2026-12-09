@@ -1,5 +1,7 @@
 "use client";
 
+import "./chat-schema-config";
+
 import { useChat } from "@ai-sdk/react";
 import { RotateCcw } from "lucide-react";
 import { DefaultChatTransport, type UIMessage } from "ai";
@@ -15,8 +17,8 @@ import {
   ConversationScrollButton,
 } from "~/components/ai-elements/conversation";
 import { Message, MessageContent } from "~/components/ai-elements/message";
-import { api } from "~/trpc/react";
 import { CHAT_LENGTH_ERROR, CHAT_QUOTA_ERROR } from "~/lib/chat-limits";
+import { api } from "~/trpc/react";
 
 /** The chunk and the saved history can load in parallel. */
 export function ChatConversation({

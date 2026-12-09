@@ -32,6 +32,7 @@ import {
   importStatusLabel,
   isActiveImport,
 } from "~/app/_components/source-view";
+import { isSecureYouTubeVideoUrl, youTubeScopeSchema } from "~/lib/youtube-url";
 import { api, type RouterOutputs } from "~/trpc/react";
 
 type ImportPreview = RouterOutputs["imports"]["preview"];
@@ -74,6 +75,9 @@ export function SourcesPage() {
       void utils.imports.list.invalidate();
     },
   });
+  // Zod 4 types untyped field errors as `{}`; widen them to read the `scope` message.
+  const importFieldErrors: Partial<Record<string, string[]>> | undefined =
+    startImport.error?.data?.zodError?.fieldErrors;
   const retryImport = api.imports.retryFailures.useMutation({
     onSuccess: ({ jobId }) => {
       void utils.imports.byId.invalidate({ jobId });
@@ -101,12 +105,16 @@ export function SourcesPage() {
   }, [jobs.data, utils.imports.sources]);
 
   async function resolveScope() {
-    const value = scope.trim();
-    if (!value) return;
+    const parsed = youTubeScopeSchema.safeParse(scope);
+    if (!parsed.success) {
+      setPreview(null);
+      setPreviewError(parsed.error.issues[0]?.message ?? "Enter a YouTube source.");
+      return;
+    }
     setPreviewing(true);
     setPreviewError(null);
     try {
-      setPreview(await utils.imports.preview.fetch({ scope: value }));
+      setPreview(await utils.imports.preview.fetch({ scope: parsed.data }));
     } catch (error) {
       setPreview(null);
       setPreviewError(
@@ -192,7 +200,7 @@ export function SourcesPage() {
           </form>
 
           {previewError && (
-            <p className="mt-3 flex items-start gap-2 text-sm text-destructive">
+            <p role="alert" className="mt-3 flex items-start gap-2 text-sm text-destructive">
               <AlertCircle className="mt-0.5 size-4 shrink-0" /> {previewError}
             </p>
           )}
@@ -222,7 +230,7 @@ export function SourcesPage() {
 
           {startImport.error && (
             <p className="mt-3 text-sm text-destructive">
-              {startImport.error.message}
+              {importFieldErrors?.scope?.[0] ?? startImport.error.message}
             </p>
           )}
         </section>
@@ -302,16 +310,18 @@ export function SourcesPage() {
                             {source.isPublic ? " · Public library" : ""}
                           </p>
                         </div>
-                        <Button asChild variant="ghost" size="icon-sm">
-                          <a
-                            href={source.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            aria-label={`Open ${source.title}`}
-                          >
-                            <ExternalLink />
-                          </a>
-                        </Button>
+                        {isSecureYouTubeVideoUrl(source.url) && (
+                          <Button asChild variant="ghost" size="icon-sm">
+                            <a
+                              href={source.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label={`Open ${source.title}`}
+                            >
+                              <ExternalLink />
+                            </a>
+                          </Button>
+                        )}
                         {!source.isPublic && (
                           <AlertDialog>
                             <AlertDialogTrigger asChild>

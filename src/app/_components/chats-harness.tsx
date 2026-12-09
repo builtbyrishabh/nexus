@@ -15,7 +15,7 @@ const newThreadId = () => crypto.randomUUID();
 /**
  * The chat SPA. One mounted page holds both the empty "new chat" surface and the live
  * conversation; the active thread lives in `?id=`. Starting or switching a chat is a shallow nuqs
- * flip. A carried `?q=` prompt seeds the composer once.
+ * flip.
  */
 export function ChatsHarness({
   children,
@@ -26,7 +26,6 @@ export function ChatsHarness({
 }) {
   const utils = api.useUtils();
   const [activeId, setActiveId] = useQueryState("id");
-  const [seedPrompt, setSeedPrompt] = useQueryState("q");
 
   // A thread id minted up front so a brand-new chat has a stable id before its first turn persists.
   const [draftThreadId, setDraftThreadId] = useState(newThreadId);
@@ -61,7 +60,6 @@ export function ChatsHarness({
     ]);
 
     void setActiveId(threadId); // shallow by default — page stays mounted
-    if (seedPrompt !== null) void setSeedPrompt(null);
     setDraftThreadId(newThreadId());
   }
 
@@ -81,7 +79,6 @@ export function ChatsHarness({
           {children}
           <PromptBox
             autoFocus
-            defaultValue={seedPrompt ?? undefined}
             placeholder="Ask a question…"
             onSubmit={startChat}
           />

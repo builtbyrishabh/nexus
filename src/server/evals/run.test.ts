@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const citation = {
+  n: 1,
   citationId: "chunk-1",
   text: "Catalog evidence",
+  rawText: "Catalog evidence",
   title: "Example video",
+  author: null,
   url: "https://youtu.be/abc?t=15",
   startSec: 15,
   timestamp: "0:15",
@@ -28,7 +31,9 @@ vi.mock("~/server/domain/source-library", () => ({
   loadSourceLibrary: mocks.loadSourceLibrary,
 }));
 
-const { runEvalSuite } = await import("~/server/evals/run");
+const { citationsMatchEvidence, runEvalSuite } = await import(
+  "~/server/evals/run"
+);
 
 describe("runEvalSuite", () => {
   beforeEach(() => {
@@ -43,7 +48,7 @@ describe("runEvalSuite", () => {
       text:
         messages.at(-1)?.content === "unsupported"
           ? "The catalog does not provide enough evidence."
-          : "A grounded answer [cite:chunk-1].",
+          : "A grounded answer [1].",
       toolResults: [
         {
           type: "tool-result",
@@ -96,7 +101,7 @@ describe("runEvalSuite", () => {
 
   it("fails the run when an answer cites evidence that was not returned", async () => {
     mocks.generate.mockResolvedValue({
-      text: "A grounded-sounding answer [cite:missing].",
+      text: "A grounded-sounding answer [1][7].",
       toolResults: [
         {
           payload: {
@@ -120,5 +125,15 @@ describe("runEvalSuite", () => {
     expect(results[0]?.citationsValid).toBe(false);
     expect(summary.failures).toContain("citationAccuracy");
     expect(summary.passed).toBe(false);
+  });
+});
+
+describe("citationsMatchEvidence", () => {
+  it("requires at least one marker and rejects numbers absent from the run", () => {
+    const evidence = [citation, { ...citation, n: 5, citationId: "chunk-2" }];
+
+    expect(citationsMatchEvidence("Grounded [5][1][5].", evidence)).toBe(true);
+    expect(citationsMatchEvidence("One unsupported number [1][2].", evidence)).toBe(false);
+    expect(citationsMatchEvidence("A [1](https://example.com) link.", evidence)).toBe(false);
   });
 });
