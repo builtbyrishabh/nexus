@@ -1,0 +1,36 @@
+import "posthog-js/dist/exception-autocapture";
+import "posthog-js/dist/web-vitals";
+
+import { env } from "~/env";
+import posthog from "posthog-js/dist/module.no-external";
+
+import { sanitizeEvent } from "~/lib/telemetry/privacy";
+
+export { posthog };
+
+if (env.NEXT_PUBLIC_POSTHOG_KEY) {
+  posthog.init(env.NEXT_PUBLIC_POSTHOG_KEY, {
+    api_host: env.NEXT_PUBLIC_POSTHOG_HOST,
+    persistence: "memory",
+    capture_pageview: "history_change",
+    capture_performance: { web_vitals: true },
+    capture_exceptions: {
+      capture_unhandled_errors: true,
+      capture_unhandled_rejections: true,
+      capture_console_errors: false,
+    },
+    autocapture: false,
+    rageclick: false,
+    capture_dead_clicks: false,
+    capture_heatmaps: false,
+    disable_session_recording: true,
+    enable_recording_console_log: false,
+    disable_surveys: true,
+    opt_in_site_apps: false,
+    advanced_disable_flags: true,
+    save_referrer: false,
+    save_campaign_params: false,
+    respect_dnt: true,
+    before_send: (event) => (event ? sanitizeEvent(event) : null),
+  });
+}
