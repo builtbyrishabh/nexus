@@ -35,7 +35,7 @@ const handler = (req: NextRequest) =>
           captureException(
             error,
             { source: "trpc", code: "trpc_failed" },
-            ctx?.userId ?? undefined,
+            ctx?.viewer?.id,
           ),
         );
       }

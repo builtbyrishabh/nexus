@@ -2,7 +2,11 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import { youTubeScopeSchema } from "~/lib/youtube-url";
-import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
+import {
+  createTRPCRouter,
+  protectedProcedure,
+  viewerProcedure,
+} from "~/server/api/trpc";
 import {
   listOwnedSources,
   removeOwnedSource,
@@ -22,15 +26,18 @@ import { consumeDailyQuota } from "~/server/usage-quota";
 const jobIdSchema = z.string().uuid();
 const importInput = z.object({ scope: youTubeScopeSchema });
 
-/** Authenticated channel-import operations; ownership is always derived from Clerk context. */
+/**
+ * Channel-import operations. Reads are open to guests (who own nothing, so they see only the shared
+ * catalog); anything that changes a library needs a signed-in user.
+ */
 export const importsRouter = createTRPCRouter({
   preview: protectedProcedure
     .input(importInput)
     .query(({ input }) => previewChannelImport(input.scope)),
 
-  list: protectedProcedure.query(({ ctx }) => listChannelImports(ctx.userId)),
+  list: viewerProcedure.query(({ ctx }) => listChannelImports(ctx.userId)),
 
-  sources: protectedProcedure.query(({ ctx }) => listOwnedSources(ctx.userId)),
+  sources: viewerProcedure.query(({ ctx }) => listOwnedSources(ctx.userId)),
 
   removeSource: protectedProcedure
     .input(z.object({ sourceId: z.string().uuid() }))
@@ -49,7 +56,7 @@ export const importsRouter = createTRPCRouter({
       return startChannelImport(ctx.userId, input.scope);
     }),
 
-  byId: protectedProcedure
+  byId: viewerProcedure
     .input(z.object({ jobId: jobIdSchema }))
     .query(async ({ ctx, input }) => {
       const job = await getChannelImport(ctx.userId, input.jobId);

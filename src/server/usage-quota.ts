@@ -2,11 +2,18 @@ import { sql } from "drizzle-orm";
 
 import { db } from "~/server/db";
 import { dailyUsage } from "~/server/db/schema";
+import type { Viewer } from "~/server/viewer";
 
 export const DAILY_LIMITS = {
   chat: 100,
   import: 3,
+  // Public demo: each guest browser, plus one pool shared by all guests to cap total spend.
+  guestChat: 20,
+  guestChatTotal: 1000,
 } as const;
+
+/** The quota row every guest draws `guestChatTotal` from. */
+const GUEST_POOL_ID = "guests";
 
 export type MeteredAction = keyof typeof DAILY_LIMITS;
 
@@ -26,4 +33,13 @@ export async function consumeDailyQuota(
   `);
 
   return rows.length > 0;
+}
+
+/** Consume one chat message: the user's own allowance, or a guest's plus the shared guest pool. */
+export async function consumeChatQuota(viewer: Viewer): Promise<boolean> {
+  if (!viewer.isGuest) return consumeDailyQuota(viewer.id, "chat");
+  return (
+    (await consumeDailyQuota(viewer.id, "guestChat")) &&
+    (await consumeDailyQuota(GUEST_POOL_ID, "guestChatTotal"))
+  );
 }

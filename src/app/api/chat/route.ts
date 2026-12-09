@@ -1,27 +1,29 @@
 import { after } from "next/server";
 import { answerTelemetry } from "~/app/api/chat/answer-telemetry";
 import { captureEvent } from "~/server/telemetry";
-import { auth } from "@clerk/nextjs/server";
 import { handleChatStream } from "@mastra/ai-sdk";
 import { MessageList } from "@mastra/core/agent/message-list";
 import { TRPCError } from "@trpc/server";
 import { createUIMessageStreamResponse } from "ai";
 
 import { parseChatRequest } from "~/app/api/chat/request";
-import { CHAT_QUOTA_ERROR } from "~/lib/chat-limits";
+import { CHAT_QUOTA_ERROR, GUEST_QUOTA_ERROR } from "~/lib/chat-limits";
 import { assertThreadOwner, messageStorageId } from "~/server/chat/threads";
 import { loadSourceLibrary } from "~/server/domain/source-library";
 import { mastra, nexusMemory, NEXUS_HISTORY_LIMIT, NEXUS_MAX_STEPS } from "~/server/mastra";
 import { createNexusRequestContext } from "~/server/mastra/request-context";
-import { consumeDailyQuota } from "~/server/usage-quota";
+import { consumeChatQuota } from "~/server/usage-quota";
+import { getViewer } from "~/server/viewer";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
-  const { userId } = await auth();
-  if (!userId) return new Response("Unauthorized", { status: 401 });
+  // Signed-out visitors chat as guests over the shared catalog; see getViewer.
+  const viewer = await getViewer();
+  if (!viewer) return new Response("Unauthorized", { status: 401 });
+  const userId = viewer.id;
 
   const parsed = parseChatRequest(await req.json().catch(() => null));
   if (!parsed.ok) return new Response(parsed.error, { status: 400 });
@@ -41,8 +43,10 @@ export async function POST(req: Request) {
     throw error;
   }
 
-  if (!(await consumeDailyQuota(userId, "chat"))) {
-    return new Response(CHAT_QUOTA_ERROR, { status: 429 });
+  if (!(await consumeChatQuota(viewer))) {
+    return new Response(viewer.isGuest ? GUEST_QUOTA_ERROR : CHAT_QUOTA_ERROR, {
+      status: 429,
+    });
   }
 
   const library = await libraryRead;
