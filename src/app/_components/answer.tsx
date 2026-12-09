@@ -13,6 +13,7 @@ import {
 
 import { textOf } from "~/app/_components/message-text";
 import { MessageResponse } from "~/components/ai-elements/message-response";
+import { captureEvent } from "~/lib/telemetry/client";
 import { isSecureYouTubeVideoUrl } from "~/lib/youtube-url";
 import {
   catalogSearchResultSchema,
@@ -270,13 +271,29 @@ export function SourceDetail({
 /** One assistant answer with its cited-only footer and on-demand source detail. */
 export const CitedAnswer = memo(function CitedAnswer({
   message,
+  threadId,
   showSources = true,
 }: {
   message: UIMessage;
+  threadId: string;
   showSources?: boolean;
 }) {
   const [selectedSource, setSelectedSource] =
     useState<CatalogEvidence | null>(null);
+  function openSource(
+    citation: CatalogEvidence,
+    placement: "inline" | "sources",
+  ) {
+    setSelectedSource(citation);
+    void captureEvent({
+      event: "citation_opened",
+      properties: {
+        thread_id: threadId,
+        message_id: message.id,
+        placement,
+      },
+    });
+  }
   const text = textOf(message);
   const citations = citationRegistry(message);
 
@@ -285,12 +302,12 @@ export const CitedAnswer = memo(function CitedAnswer({
       <AnswerText
         text={text}
         citations={citations}
-        onCitationClick={setSelectedSource}
+        onCitationClick={(citation) => openSource(citation, "inline")}
       />
       {showSources && (
         <SourcesFooter
           sources={citedSources(text, citations)}
-          onSourceClick={setSelectedSource}
+          onSourceClick={(citation) => openSource(citation, "sources")}
         />
       )}
       {selectedSource && (

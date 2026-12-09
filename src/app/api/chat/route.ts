@@ -1,3 +1,6 @@
+import { after } from "next/server";
+import { answerTelemetry } from "~/app/api/chat/answer-telemetry";
+import { captureEvent } from "~/server/telemetry";
 import { auth } from "@clerk/nextjs/server";
 import { handleChatStream } from "@mastra/ai-sdk";
 import { TRPCError } from "@trpc/server";
@@ -43,18 +46,35 @@ export async function POST(req: Request) {
   const library = await libraryRead;
   const requestContext = createNexusRequestContext(userId, library);
 
-  const stream = await handleChatStream({
-    mastra,
-    agentId: "nexus",
-    version: "v7",
-    params: {
-      messages: [{ ...message, id: messageStorageId(userId, threadId, message.id) }],
-      memory: { thread: threadId, resource: userId },
-      requestContext,
-      maxSteps: NEXUS_MAX_STEPS,
-      abortSignal: req.signal,
-    },
-  });
+  after(() =>
+    captureEvent(userId, {
+      event: "chat_message_accepted",
+      properties: { thread_id: threadId, turn_id: message.id },
+    }),
+  );
+  const telemetry = answerTelemetry(userId, threadId, message.id, req.signal);
+
+  let stream;
+  try {
+    stream = await handleChatStream({
+      mastra,
+      agentId: "nexus",
+      version: "v7",
+      params: {
+        messages: [
+          { ...message, id: messageStorageId(userId, threadId, message.id) },
+        ],
+        memory: { thread: threadId, resource: userId },
+        requestContext,
+        maxSteps: NEXUS_MAX_STEPS,
+        abortSignal: req.signal,
+        ...telemetry,
+      },
+    });
+  } catch (error) {
+    telemetry.onError({ error });
+    throw error;
+  }
 
   return createUIMessageStreamResponse({ stream });
 }
