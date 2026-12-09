@@ -4,22 +4,24 @@ import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { httpBatchStreamLink, loggerLink } from "@trpc/client";
 import { createTRPCReact } from "@trpc/react-query";
 import { type inferRouterInputs, type inferRouterOutputs } from "@trpc/server";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import SuperJSON from "superjson";
 
 import { type AppRouter } from "~/server/api/root";
 import { createQueryClient } from "./query-client";
 
-let clientQueryClientSingleton: QueryClient | undefined = undefined;
-const getQueryClient = () => {
+let browserQueryClient: { viewer: string; client: QueryClient } | undefined;
+const getQueryClient = (viewer: string) => {
   if (typeof window === "undefined") {
     // Server: always make a new query client
     return createQueryClient();
   }
-  // Browser: use singleton pattern to keep the same query client
-  clientQueryClientSingleton ??= createQueryClient();
-
-  return clientQueryClientSingleton;
+  // Browser: one query client per viewer, so signing in or out never shows the previous
+  // user's (or guest's) cached chats and sources.
+  if (browserQueryClient?.viewer !== viewer) {
+    browserQueryClient = { viewer, client: createQueryClient() };
+  }
+  return browserQueryClient.client;
 };
 
 export const api = createTRPCReact<AppRouter>();
@@ -38,8 +40,16 @@ export type RouterInputs = inferRouterInputs<AppRouter>;
  */
 export type RouterOutputs = inferRouterOutputs<AppRouter>;
 
-export function TRPCReactProvider(props: { children: React.ReactNode }) {
-  const queryClient = getQueryClient();
+/**
+ * `viewer` names who the server rendered this page for (a user ID, or "guest"). The layout passes
+ * it from `getViewer`, so the cache switches only once the server agrees the viewer changed.
+ */
+export function TRPCReactProvider(props: {
+  viewer: string;
+  children: React.ReactNode;
+}) {
+  const { viewer } = props;
+  const queryClient = getQueryClient(viewer);
 
   const [trpcClient] = useState(() =>
     api.createClient({
@@ -65,7 +75,8 @@ export function TRPCReactProvider(props: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       <api.Provider client={trpcClient} queryClient={queryClient}>
-        {props.children}
+        {/* Remount on a viewer change so local chat state is reset along with the cache. */}
+        <Fragment key={viewer}>{props.children}</Fragment>
       </api.Provider>
     </QueryClientProvider>
   );

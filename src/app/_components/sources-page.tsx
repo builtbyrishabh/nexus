@@ -1,5 +1,6 @@
 "use client";
 
+import { Show, SignInButton } from "@clerk/nextjs";
 import {
   AlertCircle,
   CheckCircle2,
@@ -8,6 +9,7 @@ import {
   ExternalLink,
   Library,
   Loader2,
+  LogIn,
   Plus,
   RefreshCw,
   Trash2,
@@ -175,64 +177,75 @@ export function SourcesPage() {
             </div>
           </div>
 
-          <form
-            className="flex flex-col gap-2 sm:flex-row"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void resolveScope();
-            }}
-          >
-            <Input
-              value={scope}
-              onChange={(event) => {
-                setScope(event.currentTarget.value);
-                setPreview(null);
-                setPreviewError(null);
+          {/* Imports need an account; guests browse the shared catalog below. */}
+          <Show when="signed-in">
+            <form
+              className="flex flex-col gap-2 sm:flex-row"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void resolveScope();
               }}
-              placeholder="https://youtube.com/@creator"
-              aria-label="YouTube channel, handle, or video"
-              className="h-10 flex-1"
-            />
-            <Button type="submit" disabled={!scope.trim() || previewing} className="h-10">
-              {previewing ? <Loader2 className="animate-spin" /> : <CirclePlay />}
-              Preview source
-            </Button>
-          </form>
+            >
+              <Input
+                value={scope}
+                onChange={(event) => {
+                  setScope(event.currentTarget.value);
+                  setPreview(null);
+                  setPreviewError(null);
+                }}
+                placeholder="https://youtube.com/@creator"
+                aria-label="YouTube channel, handle, or video"
+                className="h-10 flex-1"
+              />
+              <Button type="submit" disabled={!scope.trim() || previewing} className="h-10">
+                {previewing ? <Loader2 className="animate-spin" /> : <CirclePlay />}
+                Preview source
+              </Button>
+            </form>
 
-          {previewError && (
-            <p role="alert" className="mt-3 flex items-start gap-2 text-sm text-destructive">
-              <AlertCircle className="mt-0.5 size-4 shrink-0" /> {previewError}
-            </p>
-          )}
+            {previewError && (
+              <p role="alert" className="mt-3 flex items-start gap-2 text-sm text-destructive">
+                <AlertCircle className="mt-0.5 size-4 shrink-0" /> {previewError}
+              </p>
+            )}
 
-          {preview && (
-            <div className="mt-4 flex flex-col gap-4 rounded-xl border bg-muted/40 p-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <p className="font-medium">{preview.displayName}</p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  @{preview.creatorHandle} · latest {preview.importLimit} uploads
-                </p>
+            {preview && (
+              <div className="mt-4 flex flex-col gap-4 rounded-xl border bg-muted/40 p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="font-medium">{preview.displayName}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    @{preview.creatorHandle} · latest {preview.importLimit} uploads
+                  </p>
+                </div>
+                <div className="flex shrink-0 gap-2">
+                  <Button variant="ghost" onClick={() => setPreview(null)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    onClick={() => startImport.mutate({ scope: scope.trim() })}
+                    disabled={startImport.isPending}
+                  >
+                    {startImport.isPending && <Loader2 className="animate-spin" />}
+                    Start import
+                  </Button>
+                </div>
               </div>
-              <div className="flex shrink-0 gap-2">
-                <Button variant="ghost" onClick={() => setPreview(null)}>
-                  Cancel
-                </Button>
-                <Button
-                  onClick={() => startImport.mutate({ scope: scope.trim() })}
-                  disabled={startImport.isPending}
-                >
-                  {startImport.isPending && <Loader2 className="animate-spin" />}
-                  Start import
-                </Button>
-              </div>
-            </div>
-          )}
+            )}
 
-          {startImport.error && (
-            <p className="mt-3 text-sm text-destructive">
-              {importFieldErrors?.scope?.[0] ?? startImport.error.message}
-            </p>
-          )}
+            {startImport.error && (
+              <p className="mt-3 text-sm text-destructive">
+                {importFieldErrors?.scope?.[0] ?? startImport.error.message}
+              </p>
+            )}
+          </Show>
+          <Show when="signed-out">
+            <SignInButton>
+              <Button className="h-10">
+                <LogIn />
+                Sign in to add your channels
+              </Button>
+            </SignInButton>
+          </Show>
         </section>
 
         <div className="mt-8 grid gap-8 lg:grid-cols-[minmax(0,1.2fr)_minmax(18rem,0.8fr)]">

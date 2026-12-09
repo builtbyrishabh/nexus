@@ -8,9 +8,10 @@ import {
   SidebarTrigger,
 } from "~/components/ui/sidebar";
 import { TooltipProvider } from "~/components/ui/tooltip";
+import { getViewer } from "~/server/viewer";
 import { TRPCReactProvider } from "~/trpc/react";
 
-// The signed-in chat lives behind this shell. Depends on the current user, so never prerender.
+// The chat shell for signed-in users and guests. Depends on the current viewer, so never prerender.
 export const dynamic = "force-dynamic";
 
 export default async function AppLayout({
@@ -18,10 +19,13 @@ export default async function AppLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   const defaultSidebarOpen =
     (await cookies()).get("sidebar_state")?.value !== "false";
+  // A browser holds one guest ID at a time, so all guests can share one cache key.
+  const viewer = await getViewer();
+  const viewerKey = !viewer || viewer.isGuest ? "guest" : viewer.id;
 
   return (
     <TooltipProvider>
-      <TRPCReactProvider>
+      <TRPCReactProvider viewer={viewerKey}>
         <NuqsAdapter>
           <SidebarProvider defaultOpen={defaultSidebarOpen}>
             <Sidebar />
