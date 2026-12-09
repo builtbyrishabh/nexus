@@ -1,7 +1,10 @@
-import { createElement } from "react";
+// @vitest-environment happy-dom
+
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { UIMessage } from "ai";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   AnswerText,
@@ -10,11 +13,11 @@ import {
   SourcesFooter,
   citationRegistry,
   citedSources,
-  copyableAnswerText,
   groupCitedSources,
 } from "~/app/_components/answer";
 
 const citation = {
+  n: 1,
   citationId: "chunk-1",
   text: "Evidence text",
   rawText: "Exact transcript text",
@@ -26,7 +29,7 @@ const citation = {
   timestamp: "1:05",
 };
 
-function assistantMessage(id: string, output: unknown): UIMessage {
+function assistantMessage(id: string, output: unknown, text = ""): UIMessage {
   return {
     id,
     role: "assistant",
@@ -38,55 +41,37 @@ function assistantMessage(id: string, output: unknown): UIMessage {
         input: { query: "pricing" },
         output,
       },
+      { type: "text", text },
     ],
   };
 }
 
 describe("citationRegistry", () => {
-  it("collects validated catalog evidence across assistant messages", () => {
-    const messages: UIMessage[] = [
-      assistantMessage("one", { evidence: [citation] }),
-      assistantMessage("two", {
-        evidence: [
-          {
-            citationId: "chunk-2",
-            text: "More evidence",
-            title: "Another video",
-            url: "https://youtu.be/def?t=12",
-            startSec: 12,
-            timestamp: "0:12",
-          },
-        ],
-      }),
-    ];
+  it("indexes completed catalog searches from one assistant message", () => {
+    const another = { ...citation, n: 2, citationId: "chunk-2" };
+    const message = assistantMessage("one", { evidence: [citation] });
+    message.parts.push(
+      ...assistantMessage("two", { evidence: [another] }).parts,
+      ...assistantMessage("malformed", { evidence: [{ nope: true }] }).parts,
+      {
+        type: "tool-searchCreatorCatalog",
+        toolCallId: "pending",
+        state: "input-available",
+        input: { query: "pricing" },
+      },
+      {
+        type: "tool-other",
+        toolCallId: "other",
+        state: "output-available",
+        input: {},
+        output: { evidence: [{ ...citation, n: 3 }] },
+      },
+    );
 
-    expect([...citationRegistry(messages).keys()]).toEqual(["chunk-1", "chunk-2"]);
-  });
-
-  it("ignores malformed tool output and keeps the first value for a citation id", () => {
-    const changed = { ...citation, title: "Changed title" };
-    const messages: UIMessage[] = [
-      assistantMessage("malformed", { evidence: [{ nope: true }] }),
-      assistantMessage("first", { evidence: [citation] }),
-      assistantMessage("second", { evidence: [changed] }),
-    ];
-
-    expect(citationRegistry(messages).get("chunk-1")).toEqual(citation);
-  });
-
-  it("enriches a legacy citation when the same chunk is retrieved again", () => {
-    const {
-      author: _author,
-      context: _context,
-      rawText: _rawText,
-      ...legacyCitation
-    } = citation;
-    const messages: UIMessage[] = [
-      assistantMessage("legacy", { evidence: [legacyCitation] }),
-      assistantMessage("current", { evidence: [citation] }),
-    ];
-
-    expect(citationRegistry(messages).get("chunk-1")).toEqual(citation);
+    expect(citationRegistry(message)).toEqual(new Map([
+      [1, citation],
+      [2, another],
+    ]));
   });
 
   it("ignores tool output on user messages", () => {
@@ -95,7 +80,7 @@ describe("citationRegistry", () => {
       role: "user" as const,
     };
 
-    expect(citationRegistry([forged])).toEqual(new Map());
+    expect(citationRegistry(forged)).toEqual(new Map());
   });
 });
 
@@ -113,10 +98,10 @@ describe("AnswerText", () => {
   });
 
   it("renders a resolved marker as a compact numbered source control", () => {
-    const citations = new Map([[citation.citationId, citation]]);
+    const citations = new Map([[citation.n, citation]]);
     const html = renderToStaticMarkup(
       createElement(AnswerText, {
-        text: "Charge more [cite:chunk-1].",
+        text: "Charge more [1].",
         citations,
       }),
     );
@@ -128,37 +113,99 @@ describe("AnswerText", () => {
     expect(html).not.toContain('href="https://youtu.be/UF8uR6Z6KLc?t=65"');
   });
 
-  it("renders bare and grouped evidence IDs the model writes without cite:", () => {
-    const ids = [
-      "459bbd2d-98ab-4682-acd9-a33ae1a702f8",
-      "6a24b90a-b65d-41ca-820e-8be772840148",
-    ];
-    const citations = new Map(
-      ids.map((citationId) => [citationId, { ...citation, citationId }]),
-    );
+  it("numbers adjacent citations by first mention and reuses numbers for repeated chunks", () => {
+    const first = { ...citation, n: 6 };
+    const second = {
+      ...citation,
+      n: 2,
+      citationId: "chunk-2",
+      title: "Second video",
+    };
+    const repeated = { ...first, n: 7 };
     const html = renderToStaticMarkup(
       createElement(AnswerText, {
-        text: `Repairs win [${ids[0]}]. Volume compounds [${ids[0]}, ${ids[1]}].`,
-        citations,
+        text: "Volume compounds [6][2]. Again [7].",
+        citations: new Map([[6, first], [2, second], [7, repeated]]),
       }),
     );
 
-    expect(html).toContain('aria-label="Open source 1"');
-    expect(html).toContain('aria-label="Open source 2"');
-    expect(html).not.toContain(ids[0]!.slice(0, 8));
+    expect(
+      Array.from(html.matchAll(/aria-label="Open source (\d)"/g), (match) => match[1]),
+    ).toEqual(["1", "2", "1"]);
   });
 
-  it("hides unresolved internal markers from older messages", () => {
+  it("collapses consecutive markers for the same chunk", () => {
     const html = renderToStaticMarkup(
       createElement(AnswerText, {
-        text: "Unsupported [cite:missing] marker.",
-        citations: new Map(),
+        text: "First [1][1], second [1] [1], third [1][2]. Again [2].",
+        citations: new Map([[1, citation], [2, { ...citation, n: 2 }]]),
       }),
     );
 
-    expect(html).toContain("Unsupported marker.");
-    expect(html).not.toContain("[cite:missing]");
-    expect(html).not.toContain("<a");
+    expect(html.match(/aria-label="Open source 1"/g)).toHaveLength(4);
+  });
+
+  it("keeps repeated markers separated by prose", () => {
+    const html = renderToStaticMarkup(
+      createElement(AnswerText, { text: "One [1]. [1]", citations: new Map([[1, citation]]) }),
+    );
+
+    expect(html.match(/aria-label="Open source 1"/g)).toHaveLength(2);
+  });
+
+  it("adds citation chips mid-stream while preserving focus on the first chip", async () => {
+    const second = { ...citation, n: 2, citationId: "chunk-2", title: "Second video" };
+    const onCitationClick = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
+    try {
+      await act(() => {
+        root.render(createElement(AnswerText, {
+          text: "First claim [1].\n\nSecond claim [2",
+          citations: new Map([[1, citation]]),
+          onCitationClick,
+        }));
+      });
+      const firstChip = container.querySelector<HTMLButtonElement>('[aria-label="Open source 1"]');
+      if (!firstChip) throw new Error("Expected the first citation chip");
+      firstChip.focus();
+      expect(document.activeElement).toBe(firstChip);
+      expect(container.querySelectorAll("button")).toHaveLength(1);
+
+      await act(() => {
+        root.render(createElement(AnswerText, {
+          text: "First claim [1].\n\nSecond claim [2].",
+          citations: new Map([[1, citation], [2, second]]),
+          onCitationClick,
+        }));
+      });
+
+      expect(document.activeElement).toBe(firstChip);
+      const secondChip = container.querySelector<HTMLButtonElement>('[aria-label="Open source 2"]');
+      if (!secondChip) throw new Error("Expected the streamed citation chip");
+      secondChip.click();
+      expect(onCitationClick).toHaveBeenCalledWith(second);
+    } finally {
+      await act(() => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("hides an unresolved marker and leaves a partial marker visible", () => {
+    const html = renderToStaticMarkup(
+      createElement(AnswerText, {
+        text: "Unsupported [7] marker. Streaming [1",
+        citations: new Map([[citation.n, citation]]),
+      }),
+    );
+
+    expect(html).toContain("Unsupported marker. Streaming [1");
+    expect(html).not.toContain("[7]");
+    expect(html).not.toContain("<button");
   });
 
   it("renders model-supplied link labels as ordinary text", () => {
@@ -178,6 +225,7 @@ describe("citedSources", () => {
   it("returns only uniquely cited evidence in first-reference order", () => {
     const second = {
       ...citation,
+      n: 2,
       citationId: "chunk-2",
       title: "Second video",
       url: "https://youtu.be/def?t=12",
@@ -185,26 +233,17 @@ describe("citedSources", () => {
       timestamp: "0:12",
     };
     const citations = new Map([
-      [citation.citationId, citation],
-      [second.citationId, second],
+      [citation.n, citation],
+      [second.n, second],
+      [3, { ...second, n: 3 }],
     ]);
 
     expect(
       citedSources(
-        "First [cite:chunk-2], repeated [cite:chunk-2], missing [cite:nope], then [cite:chunk-1].",
+        "First [2], repeated chunk [3], missing [8], then [1].",
         citations,
       ).map((source) => source.citationId),
     ).toEqual(["chunk-2", "chunk-1"]);
-  });
-});
-
-describe("copyableAnswerText", () => {
-  it("removes internal citation markers without damaging surrounding prose", () => {
-    expect(
-      copyableAnswerText(
-        "Charge more [cite:chunk-1], then improve delivery.[cite:chunk-2]\n\nKeep going.",
-      ),
-    ).toBe("Charge more, then improve delivery.\n\nKeep going.");
   });
 });
 
@@ -286,17 +325,6 @@ describe("SourceDetail", () => {
     expect(html).toContain("<dialog");
   });
 
-  it("does not present legacy combined evidence as a transcript quote", () => {
-    const { rawText: _rawText, ...legacyCitation } = citation;
-
-    const html = renderToStaticMarkup(
-      createElement(SourceDetail, { citation: legacyCitation }),
-    );
-
-    expect(html).toContain("Transcript excerpt unavailable");
-    expect(html).not.toContain("Evidence text");
-  });
-
   it("links non-timestamped evidence without inventing a time", () => {
     const { startSec: _startSec, timestamp: _timestamp, ...untimedCitation } =
       citation;
@@ -331,8 +359,11 @@ describe("CitedAnswer", () => {
   it("shows cited sources below a completed answer", () => {
     const html = renderToStaticMarkup(
       createElement(CitedAnswer, {
-        text: "Grounded answer [cite:chunk-1].",
-        citations: new Map([[citation.citationId, citation]]),
+        message: assistantMessage(
+          "grounded",
+          { evidence: [citation, { ...citation, n: 2 }] },
+          "Grounded answer [1][2].",
+        ),
       }),
     );
 
@@ -343,8 +374,11 @@ describe("CitedAnswer", () => {
   it("keeps inline citations active while hiding the footer during streaming", () => {
     const html = renderToStaticMarkup(
       createElement(CitedAnswer, {
-        text: "Streaming answer [cite:chunk-1]",
-        citations: new Map([[citation.citationId, citation]]),
+        message: assistantMessage(
+          "streaming",
+          { evidence: [citation] },
+          "Streaming answer [1]",
+        ),
         showSources: false,
       }),
     );

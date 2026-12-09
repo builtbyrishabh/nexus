@@ -1,13 +1,13 @@
 import type { ModelMessage } from "ai";
-import { RequestContext } from "@mastra/core/request-context";
 import pMap from "p-map";
 
 import {
   catalogSearchResultSchema,
-  citationIds,
-  expandCitationIds,
+  parseCitations,
   type CatalogEvidence,
 } from "~/server/domain/citations";
+import type { SourceLibrary } from "~/server/domain/source-access";
+import { loadSourceLibrary } from "~/server/domain/source-library";
 import { GOLDEN_SET, validateGolden, type GoldenCase } from "~/server/evals/golden";
 import {
   assessUnsupportedAnswer,
@@ -19,10 +19,7 @@ import {
   type EvalSummary,
 } from "~/server/evals/summary";
 import { nexusAgent, NEXUS_MAX_STEPS } from "~/server/mastra";
-import {
-  loadSourceLibrary,
-  type NexusRequestContext,
-} from "~/server/domain/source-library";
+import { createNexusRequestContext } from "~/server/mastra/request-context";
 
 const CASE_CONCURRENCY = 3;
 
@@ -46,29 +43,29 @@ function catalogEvidence(toolResults: ToolResult[]): CatalogEvidence[] {
   return evidence;
 }
 
-/** Every answerable case must cite at least one returned evidence ID, and only returned IDs. */
+/** Require at least one citation and resolve every number against this run's evidence. */
 export function citationsMatchEvidence(
   answer: string,
   evidence: CatalogEvidence[],
 ): boolean {
-  const evidenceIds = new Set(evidence.map((item) => item.citationId));
-  const citedIds = citationIds(expandCitationIds(answer, evidenceIds));
-  return citedIds.length > 0 && citedIds.every((id) => evidenceIds.has(id));
+  const evidenceNumbers = new Set(evidence.map((item) => item.n));
+  const citations = parseCitations(answer);
+  return (
+    citations.length > 0 && citations.every(({ n }) => evidenceNumbers.has(n))
+  );
 }
 
 /** Run one golden case through the registered production agent and its real tool loop. */
 async function runCase(
   testCase: GoldenCase,
-  context: NexusRequestContext,
+  userId: string,
+  library: SourceLibrary,
 ): Promise<CaseResult> {
   const messages: ModelMessage[] = [
     ...(testCase.history ?? []),
     { role: "user", content: testCase.query },
   ];
-  const requestContext = new RequestContext<NexusRequestContext>();
-  requestContext.set("userId", context.userId);
-  requestContext.set("hasSources", context.hasSources);
-  requestContext.set("allowedCreators", context.allowedCreators);
+  const requestContext = createNexusRequestContext(userId, library);
   const output = await nexusAgent.generate(messages, {
     maxSteps: NEXUS_MAX_STEPS,
     requestContext,
@@ -109,10 +106,10 @@ export async function runEvalSuite(options?: {
   if (!options?.userId) throw new Error("An eval user ID is required");
   const cases = options?.cases ?? GOLDEN_SET;
   validateGolden(cases);
-  const library = await loadSourceLibrary(options.userId);
-  const context = { userId: options.userId, ...library };
+  const { userId } = options;
+  const library = await loadSourceLibrary(userId);
 
-  const results = await pMap(cases, (testCase) => runCase(testCase, context), {
+  const results = await pMap(cases, (testCase) => runCase(testCase, userId, library), {
     concurrency: options?.concurrency ?? CASE_CONCURRENCY,
   });
   return { results, summary: summarize(results) };

@@ -4,5 +4,6 @@
     "deploymentEnabled": {
       "dependabot/**": false
     }
-  }
+  },
+  "ignoreCommand": "[ \"$VERCEL_ENV\" != production ] && [ -n \"$VERCEL_GIT_PREVIOUS_SHA\" ]"
 }

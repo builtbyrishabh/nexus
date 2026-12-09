@@ -1,62 +1,44 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  citationIds,
-  expandCitationIds,
-  replaceCitations,
+  CitationCounter,
+  mapCitations,
+  parseCitations,
+  stripCitations,
 } from "~/server/domain/citations";
 
-const A = "459bbd2d-98ab-4682-acd9-a33ae1a702f8";
-const B = "6a24b90a-b65d-41ca-820e-8be772840148";
+describe("numbered citation markers", () => {
+  it("reads adjacent markers and repeats in order through 999", () => {
+    const text = "One [2][5]. Again [2]. Last [999].";
 
-describe("citationIds", () => {
-  it("reads the instructed, bare, and grouped marker forms in order", () => {
-    expect(
-      citationIds(`One [cite:${A}]. Two [${B}]. Both [${A}, cite:${B}].`),
-    ).toEqual([A, B, A, B]);
-  });
-
-  it("keeps any ID after an explicit cite: prefix", () => {
-    expect(citationIds("Legacy [cite:chunk-1].")).toEqual(["chunk-1"]);
-  });
-
-  it("leaves ordinary Markdown brackets alone", () => {
-    expect(
-      citationIds("See [the video](https://youtu.be/x), [note], and [459bbd2d]."),
-    ).toEqual([]);
-    expect(citationIds(`See [${A}](https://youtu.be/x).`)).toEqual([]);
-  });
-});
-
-describe("replaceCitations", () => {
-  it("renders each marker from its IDs and drops the space before it", () => {
-    expect(
-      replaceCitations(`Charge more [${A}, ${B}], then deliver.`, (ids) =>
-        ids.map((id) => `<${id.slice(0, 1)}>`).join(""),
-      ),
-    ).toBe("Charge more<4><6>, then deliver.");
-  });
-});
-
-describe("expandCitationIds", () => {
-  it("restores IDs the model shortened to their first eight characters", () => {
-    expect(
-      expandCitationIds("One [459bbd2d, 6a24b90a]. Two [cite:459bbd2d].", [A, B]),
-    ).toBe(`One [${A}, ${B}]. Two [cite:${A}].`);
-  });
-
-  it("restores an ID the model finished with the end of another", () => {
-    const spliced = `${A.slice(0, 13)}${B.slice(13)}`;
-    expect(expandCitationIds(`One [cite:${spliced}].`, [A, B])).toBe(
-      `One [cite:${A}].`,
+    expect(parseCitations(text).map(({ n }) => n)).toEqual([2, 5, 2, 999]);
+    expect(mapCitations(text, (n) => `<${n}>`)).toBe(
+      "One<2><5>. Again<2>. Last<999>.",
     );
   });
 
-  it("leaves full IDs, unknown or ambiguous prefixes, and prose alone", () => {
-    const text = `Full [${A}], unknown [deadbeef], prose 459bbd2d, [revision 459bbd2d].`;
-    expect(expandCitationIds(text, [A, B])).toBe(text);
+  it("preserves links, bracketed years, zero, code, and incomplete markers", () => {
+    const text =
+      "Link [1](https://example.com), year [2023], zero [0], code `values[1]`,\n```\nlist[2]\n```\nand partial [1";
 
-    const twin = `${A.slice(0, -1)}0`;
-    expect(expandCitationIds("[459bbd2d]", [A, twin])).toBe("[459bbd2d]");
+    expect(parseCitations(text)).toEqual([]);
+    expect(stripCitations(text)).toBe(text);
+  });
+
+  it("strips markers from copied prose and preserves paragraph breaks", () => {
+    expect(
+      stripCitations("Charge more [1], then improve delivery.[2]\n\nKeep going."),
+    ).toBe("Charge more, then improve delivery.\n\nKeep going.");
+  });
+});
+
+describe("CitationCounter", () => {
+  it("reserves only ranges that fit through 999", () => {
+    const counter = new CitationCounter();
+
+    expect(counter.reserve(998)).toBe(1);
+    expect(() => counter.reserve(2)).toThrow(RangeError);
+    expect(counter.reserve(1)).toBe(999);
+    expect(() => counter.reserve(1)).toThrow(RangeError);
   });
 });
