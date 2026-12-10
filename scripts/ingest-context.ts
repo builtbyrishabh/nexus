@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -38,10 +38,11 @@ async function runContextPrompt(runner: ContextRunner, prompt: string): Promise<
       ];
   try {
     if (runner === "codex") {
-      // Codex loads global AGENTS.md even with --ignore-user-config.
+      // Codex loads global AGENTS.md even with --ignore-user-config, so give it an empty home.
+      // Link the caller's login: Codex writes refreshed tokens through the link to the real file.
       const callerCodexHome = process.env.CODEX_HOME || join(homedir(), ".codex");
       await mkdir(codexHome, { mode: 0o700 });
-      await copyFile(join(callerCodexHome, "auth.json"), join(codexHome, "auth.json"));
+      await symlink(join(callerCodexHome, "auth.json"), join(codexHome, "auth.json"));
       await mkdir(cwd);
     }
     // Use the local subscription credentials. Keep API keys and database access in the parent.

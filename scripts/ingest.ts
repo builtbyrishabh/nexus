@@ -100,18 +100,18 @@ async function main() {
       loader: youtubeLoader,
       ingest: (ref, loader) => ingestSource(ref, loader, opts),
       serial: context.data !== undefined,
-      onResult: since ? (outcome) => console.log(describe(outcome)) : undefined,
+      onResult: (outcome) => console.log(describe(outcome)),
       shouldStop: (error) => (since !== undefined && isYouTubeThrottled(error))
         || error instanceof ContextUsageLimitError,
     });
   } else if (positionals[0]) {
     console.log(`Ingesting video ${positionals[0]}…`);
-    outcomes = [await ingestVideo(positionals[0], opts)];
+    const outcome = await ingestVideo(positionals[0], opts);
+    console.log(describe(outcome));
+    outcomes = [outcome];
   } else {
     throw new Error(USAGE);
   }
-
-  if (!since) for (const o of outcomes) console.log(describe(o));
 
   const s = summarize(outcomes);
   console.log(`\n${s.ingested} ingested · ${s.skipped} skipped · ${s.failed} failed`);
