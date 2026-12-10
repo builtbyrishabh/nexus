@@ -376,7 +376,7 @@ export const GOLDEN_SET: GoldenCase[] = [
   },
   {
     id: "reversible-team-decisions",
-    query: "In Alex’s video about speed, how does he decide whether a team should just make a call or spend more time thinking it through?",
+    query: "In Alex’s video about speed, what test does he use to decide whether a team can make a call immediately, and why is it worth moving fast even if getting it wrong costs something?",
     expectedEvidence: [{ videoId: "rRI0iH-cpjg", startSec: 824 }],
     note: "Ask whether the choice is reversible. When it is, the speed of acting and iterating often outweighs the small cost of reversing occasional mistakes.",
   },
@@ -412,9 +412,9 @@ export const GOLDEN_SET: GoldenCase[] = [
   },
   {
     id: "garby-upfront-break-even",
-    query: "When Alex worked with Philip at Garby Disposal, what costs did he want the first customer payment to cover?",
+    query: "In Alex’s closing recap with Philip at Garby Disposal, which three costs add up to $208, and why did he want to collect more than that up front?",
     expectedEvidence: [{ videoId: "Wr6n_zNKvMk", startSec: 2972 }],
-    note: "$208: $50 in sales commission, $42 in service costs, and $116 for bins. Cover it up front to avoid financing the bins as the company grows.",
+    note: "$208: $50 in sales commission, $42 in labor, and $116 for bins. Collect more up front to keep growth cash-flow positive and avoid financing the bins.",
   },
   {
     id: "entertainment-lawyer-flat-fee",
@@ -467,9 +467,9 @@ export const GOLDEN_SET: GoldenCase[] = [
   },
   {
     id: "crowding-gym-launch-role-play-week",
-    query: "In the Q&A with education business owners, what did Gym Launch drill with front-desk staff and trainers on each day of its sales practice week?",
-    expectedEvidence: [{ videoId: "BYpTRiRqS1Y", startSec: 1188 }],
-    note: "Daily group role-play rotated through the opening, discovery, offer, objections and looping, then whichever topic the team needed most.",
+    query: "In the Q&A with education business owners, how did Gym Launch run morning sales role-play for front-desk staff and trainers, and what did they practice each day?",
+    expectedEvidence: [{ videoId: "BYpTRiRqS1Y", startSec: 1136 }],
+    note: "The Boiler Room trained staff in groups every morning, rotating through the opening, discovery, offer, objections and looping, then whichever topic the team needed most.",
   },
   // ── An older and a newer video ────────────────────────────────────────────────────────────
   {
