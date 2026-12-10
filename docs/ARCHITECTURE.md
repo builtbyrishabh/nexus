@@ -55,8 +55,8 @@ preserving distance order. Sparse search runs concurrently with dense search.
 The fixed retrieval pipeline is:
 
 ```text
-dense top-20 + sparse top-20
-    -> reciprocal rank fusion (k=60)
+dense top-40 + sparse top-40
+    -> reciprocal rank fusion (k=60), keep top-40
     -> cross-encoder rerank
     -> top-5
     -> adjacent chunk expansion

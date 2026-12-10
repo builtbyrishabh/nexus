@@ -13,10 +13,8 @@ import {
 import { rerankDocuments } from "~/server/retrieval/rerank";
 import { rrfFuse } from "~/server/retrieval/rrf";
 
-// Canonical settings (docs/ARCHITECTURE.md): each retriever returns a top-20 candidate pool;
-// RRF fuses them with k=60. When reranking, that same fused pool (up to CANDIDATE_K after the cut)
-// is the reranker's input; otherwise the fused top-K is the answer. Neighbor radius is ±1.
-const CANDIDATE_K = 20;
+// Cap each retriever's output and the fused pool sent to the reranker.
+const CANDIDATE_K = 40;
 const RRF_K = 60;
 const NEIGHBOR_RADIUS = 1;
 
@@ -47,8 +45,8 @@ async function denseSearch(
   creatorHandle?: string,
 ): Promise<string[]> {
   return db.transaction(async (tx) => {
-    // Keep scanning HNSW past inaccessible chunks, in exact distance order (RRF is rank-based);
-    // ef_search 100 recovered top-20 neighbours the default 40 missed. `true` makes both settings
+    // Keep scanning HNSW past inaccessible chunks, in strict distance order for rank-based RRF.
+    // ef_search 100 recovered neighbors the default 40 missed. `true` makes both settings
     // transaction-local, so they never leak to other pooled clients.
     await tx.execute(sql`
       SELECT
@@ -194,11 +192,9 @@ async function expandNeighbors(
 /**
  * The retrieval deep module — one stable contract; the pipeline is hidden inside.
  *
- * Internals: dense (pgvector cosine) + sparse (tsv/BM25) each retrieve a top-20 pool, fused by
- * RRF (k=60) into one ranking. The fused top-20 is scored by a cross-encoder and cut to top-K,
- * then widened with its ±1 neighbors. Reranking is the only
- * production mode and provider failures propagate to the caller. Evidence.score carries the
- * reranker's relevance score.
+ * Dense and sparse each retrieve up to CANDIDATE_K chunks, then RRF fuses their rankings.
+ * The cross-encoder reranks up to CANDIDATE_K fused chunks and returns the top-K for neighbor
+ * expansion. Provider failures propagate to the caller. Evidence.score is the reranker's score.
  */
 export async function retrieve(
   query: string,
