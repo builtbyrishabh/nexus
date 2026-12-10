@@ -10,14 +10,16 @@ import type { IngestResult } from "~/server/ingest/pipeline";
 import { discoverDatedYoutubeUploads, youtubeLoader } from "~/server/ingest/youtube-loader";
 import { isYouTubeThrottled } from "~/server/ingest/youtube-throttling";
 
-import { ContextUsageLimitError, localContextualizer } from "./ingest-context";
+import { ContextUsageLimitError, DEFAULT_CONTEXT_MODELS, localContextGenerator } from "./ingest-context";
 
 const USAGE = `Usage:
-  pnpm ingest <videoId | video URL> [--creator <handle>] [--context codex|claude]
-  pnpm ingest --channel <scope> [--limit N] [--since YYYY-MM-DD] [--creator <handle>] [--context codex|claude]
+  pnpm ingest <videoId | video URL> [--creator <handle>] [<context>]
+  pnpm ingest --channel <scope> [--limit N] [--since YYYY-MM-DD] [--creator <handle>] [<context>]
   pnpm ingest --channel <scope> --since YYYY-MM-DD --discover-only
     <scope>   = @handle | UC id | channel URL | video id/URL (resolves to its owner)
-    <handle>  = creator slug tagged on each source for Panel scoping (see CREATORS)`;
+    <handle>  = creator slug tagged on each source for Panel scoping (see CREATORS)
+    <context> = --context codex|claude [--context-model <model>]   blurbs via a local subscription CLI
+                (defaults: ${DEFAULT_CONTEXT_MODELS.codex} for codex, ${DEFAULT_CONTEXT_MODELS.claude} for claude)`;
 
 function describe(o: IngestResult): string {
   const id = o.ref.externalId;
@@ -39,6 +41,7 @@ async function main() {
       creator: { type: "string" },
       since: { type: "string" },
       context: { type: "string" },
+      "context-model": { type: "string" },
       "discover-only": { type: "boolean" },
     },
     allowPositionals: true,
@@ -48,9 +51,12 @@ async function main() {
   // ingesting under it is what adds that creator to the collection + Panel.
   const context = z.enum(["codex", "claude"]).optional().safeParse(values.context);
   if (!context.success) throw new Error("--context must be codex or claude");
+  if (values["context-model"] && !context.data) throw new Error("--context-model requires --context");
   const opts = {
     creatorHandle: values.creator,
-    contextualize: context.data ? localContextualizer(context.data) : undefined,
+    contextGenerator: context.data
+      ? localContextGenerator(context.data, values["context-model"])
+      : undefined,
   };
   const date = z.iso.date().optional().safeParse(values.since);
   if (!date.success) throw new Error("--since must be a date in YYYY-MM-DD format");

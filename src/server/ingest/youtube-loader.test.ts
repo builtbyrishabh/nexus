@@ -42,6 +42,28 @@ it("keeps regular uploads on the cutoff and stops discovery at the first older u
   expect(nextPage).not.toHaveBeenCalled();
 });
 
+it("skips dated uploads longer than four hours without counting them toward the limit", async () => {
+  const durations = { compilation: 4 * 60 * 60 + 1, fourHours: 4 * 60 * 60, later: 300 };
+  async function* refs(): AsyncGenerator<SourceRef> {
+    for (const externalId of Object.keys(durations)) yield { kind: "youtube_video", externalId };
+  }
+  const results = [];
+  for await (const upload of uploadsSince(refs(), {
+    since: "2025-06-10",
+    limit: 1,
+    loadUpload: async (ref) => ({
+      ...ref,
+      publication: {
+        title: ref.externalId,
+        publishedOn: "2025-06-12",
+        durationSec: durations[ref.externalId as keyof typeof durations],
+      },
+    }),
+  })) results.push(upload);
+
+  expect(results).toMatchObject([{ externalId: "fourHours" }]);
+});
+
 it("records a dated metadata failure by video ID and continues until the upload limit", async () => {
   const error = new Error("Video unavailable");
   async function* refs(): AsyncGenerator<SourceRef> {

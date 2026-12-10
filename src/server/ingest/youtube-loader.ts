@@ -367,6 +367,8 @@ async function* discoverVideos(
 // Spread out dated discovery's video lookups and continuation requests by 3–8 seconds.
 const pauseForYouTube = () => delay(3000 + Math.random() * 5000);
 
+const MAX_DATED_UPLOAD_SEC = 4 * 60 * 60;
+
 type Publication = { title: string; author?: string; publishedOn: string; durationSec: number };
 type DatedUpload = SourceRef & { publication: Publication };
 
@@ -390,6 +392,8 @@ export async function* uploadsSince(
     }
     if (!upload) continue; // YouTube lists some broadcasts alongside regular videos.
     if (upload.publication.publishedOn < since) return;
+    // Multi-hour compilations repeat material from regular uploads and crowd them out of retrieval.
+    if (upload.publication.durationSec > MAX_DATED_UPLOAD_SEC) continue;
     yield upload;
     if (++yielded === limit) return;
   }

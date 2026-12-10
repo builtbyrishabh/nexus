@@ -4,24 +4,26 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-import { batchContextPrompt, parseBatchContexts } from "~/server/ingest/contextualize";
-import type { ContextDocument } from "~/server/ingest/contextualize";
+import type { ContextGenerator } from "~/server/ingest/contextualize";
 
 const exec = promisify(execFile);
-const CONTEXT_BATCH_SIZE = 125;
-export type ContextRunner = "codex" | "claude";
+
+/** The model each subscription CLI uses unless the operator passes `--context-model`. */
+export const DEFAULT_CONTEXT_MODELS = { codex: "gpt-6.1-terra", claude: "claude-sonnet-5-5" };
+export type ContextRunner = keyof typeof DEFAULT_CONTEXT_MODELS;
 
 export class ContextUsageLimitError extends Error {}
 
-async function runContextPrompt(runner: ContextRunner, prompt: string): Promise<string> {
+/** Runs one context prompt through a tool-less subscription CLI and returns its answer. */
+async function runContextPrompt(runner: ContextRunner, model: string, prompt: string): Promise<string> {
   const scratch = await mkdtemp(join(tmpdir(), "nexus-ingest-"));
   const codexHome = join(scratch, "codex-home");
   const cwd = runner === "codex" ? join(scratch, "workspace") : scratch;
-  const output = join(cwd, "context.json");
+  const output = join(cwd, "context.txt");
   // Prompts contain untrusted transcript text. Disable tools and give Codex a read allowlist.
   const args = runner === "codex"
     ? [
-        "exec", "--model", "gpt-6.1-terra", "-c", 'model_reasoning_effort="medium"',
+        "exec", "--model", model, "-c", 'model_reasoning_effort="medium"',
         "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check",
         "--disable", "shell_tool", "--disable", "shell_snapshot", "--disable", "view_image",
         "--disable", "apps", "--disable", "plugins", "--disable", "hooks",
@@ -33,7 +35,7 @@ async function runContextPrompt(runner: ContextRunner, prompt: string): Promise<
         "--json", "--output-last-message", output, "-",
       ]
     : [
-        "-p", "--model", "claude-haiku-5-5", "--tools", "", "--strict-mcp-config",
+        "-p", "--model", model, "--tools", "", "--strict-mcp-config",
         "--restricted", "--safe-mode", "--no-session-persistence",
       ];
   try {
@@ -45,11 +47,13 @@ async function runContextPrompt(runner: ContextRunner, prompt: string): Promise<
       await symlink(join(callerCodexHome, "auth.json"), join(codexHome, "auth.json"));
       await mkdir(cwd);
     }
-    // Use the local subscription credentials. Keep API keys and database access in the parent.
+    // Use the local subscription login (USER names Claude's macOS Keychain entry). Keep API keys
+    // and database access in the parent.
     const result = exec(runner, args, {
       cwd,
       env: {
         HOME: homedir(),
+        USER: process.env.USER,
         NODE_ENV: process.env.NODE_ENV,
         PATH: process.env.PATH,
         ...(runner === "codex"
@@ -80,27 +84,13 @@ async function runContextPrompt(runner: ContextRunner, prompt: string): Promise<
   }
 }
 
-// Keep subscription CLI responses small while giving each batch the full transcript.
-export function localContextualizer(runner: ContextRunner, runPrompt = runContextPrompt) {
-  return async (doc: ContextDocument, chunks: string[]): Promise<string[]> => {
-    const contexts: string[] = [];
-    for (let start = 0; start < chunks.length; start += CONTEXT_BATCH_SIZE) {
-      const batch = chunks.slice(start, start + CONTEXT_BATCH_SIZE);
-      const prompt = batchContextPrompt(doc, batch);
-      for (let attempt = 0; ; attempt++) {
-        const output = await runPrompt(runner, attempt === 0
-          ? prompt
-          : `${prompt}\nThe previous response did not match the required JSON format. Check that every number from 1 to ${batch.length} appears exactly once and has a nonblank blurb.`);
-        try {
-          contexts.push(...parseBatchContexts(output, batch.length));
-          break;
-        } catch {
-          if (attempt > 0) {
-            throw new Error(`${runner} returned invalid JSON for ${batch.length} context blurbs twice`);
-          }
-        }
-      }
-    }
-    return contexts;
-  };
+/**
+ * Blurbs from a local subscription CLI instead of the Gateway: same per-chunk prompt, four calls
+ * in flight. Each call is a separate CLI process; the CLI itself retries transient errors.
+ */
+export function localContextGenerator(
+  runner: ContextRunner,
+  model = DEFAULT_CONTEXT_MODELS[runner],
+): ContextGenerator {
+  return { generate: (prompt) => runContextPrompt(runner, model, prompt), concurrency: 4 };
 }

@@ -15,6 +15,7 @@ import type {
 } from "~/server/domain/types";
 import { chunkSegments } from "~/server/ingest/chunk";
 import { contextualizeChunks } from "~/server/ingest/contextualize";
+import type { ContextGenerator } from "~/server/ingest/contextualize";
 import { embedTexts } from "~/server/ingest/embed";
 import { metaText } from "~/server/ingest/meta-text";
 import { toVideoId, youtubeLoader } from "~/server/ingest/youtube-loader";
@@ -70,7 +71,7 @@ export function contentHashOf(transcript: Transcript): string {
 }
 
 type StoredMeta = { externalId: string; title: string; author: string | null };
-type IngestOptions = { creatorHandle?: string; contextualize?: typeof contextualizeChunks };
+type IngestOptions = { creatorHandle?: string; contextGenerator?: ContextGenerator };
 
 /** No usable title: blank (older loaders could store one) or the loader's videoId placeholder. */
 function lacksTitle(row: Pick<StoredMeta, "externalId" | "title">): boolean {
@@ -183,9 +184,10 @@ export async function ingestSource(
   const contexts =
     built.length === 0
       ? []
-      : await (opts?.contextualize ?? contextualizeChunks)(
+      : await contextualizeChunks(
           { title: contextTitle, text: transcriptText },
           built.map((c) => c.text),
+          opts?.contextGenerator,
         );
   const embeddings =
     built.length === 0
