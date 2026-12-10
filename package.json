@@ -66,6 +66,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
+    "@ai-sdk/openai": "4.0.60",
     "@mastra/evals": "^1.10.0",
     "@tailwindcss/postcss": "^4.0.15",
     "@types/mdast": "^4.0.4",

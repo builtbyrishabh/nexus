@@ -116,6 +116,8 @@ The eval judges whether the answer declined to make an unsupported catalog claim
 
 Each answerable case lists the transcript moments that hold its answer. The eval scores the agent's first search against them (recall@5 and MRR, ±30 s), and `pnpm eval --retrieval` scores `retrieve()` alone on the golden queries, with no agent and no judge. Every case also reports the billed production cost (agent steps from `providerMetadata.gateway.cost`, plus rerank and embedding through AI SDK telemetry), tokens, searches, and latency. Judge calls are not included. Latency includes database round trips, so compare it only between runs from the same machine.
 
+In CI, `.github/workflows/eval.yml` runs `pnpm eval` when a pull request touches retrieval, the agent, the evals, citations or model routing, and comments the scores on the pull request. Answers come from the production model. The judge runs on the CI ChatGPT subscription login (the one PR screenshots use, see `docs/pr-screenshots.md`): `EVAL_CODEX_BASE_URL` points it at `codex-credential-proxy.py`, and without it the judge goes through the AI Gateway as before. It also needs the repository secrets `EVAL_DATABASE_URL` (a database holding the eval user's library), `EVAL_USER_ID` and `AI_GATEWAY_API_KEY`. It is not a required check.
+
 ## Custom code we keep
 
 1. Transcript loading, timestamped chunking, and ingestion skip gates.

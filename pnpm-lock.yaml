@@ -146,6 +146,9 @@ importers:
         specifier: ^4.6.6
         version: 4.6.6
     devDependencies:
+      '@ai-sdk/openai':
+        specifier: 4.0.60
+        version: 4.0.60(zod@4.6.6)
       '@mastra/evals':
         specifier: ^1.10.0
         version: 1.10.0(@mastra/core@1.66.0(@bufbuild/protobuf@2.14.1)(ai@7.0.92(zod@4.6.6))(express@5.2.1)(rxjs@7.8.2)(workflow@4.8.9(@nestjs/common@12.0.3(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@12.0.3(@nestjs/common@12.0.3(reflect-metadata@0.2.2)(rxjs@7.8.2))(reflect-metadata@0.2.2)(rxjs@7.8.2))(@swc/cli@0.8.1(@swc/core@1.15.3)(chokidar@5.0.0))(@swc/core@1.15.3)(next@15.5.29(@types/node@20.19.43)(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(typescript@5.9.3)(ws@8.21.3))(zod@4.6.6))(vitest@5.0.0(@types/node@20.19.43)(happy-dom@21.0.4)(vite@8.2.2(@types/node@20.19.43)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13)))
@@ -238,6 +241,12 @@ packages:
 
   '@ai-sdk/mcp@2.0.44':
     resolution: {integrity: sha512-uYEnqkMvLSztOLgEDZ5hRyz8jgWsTjseS8e2iMBe6ddb4w1ubj5i2aSYytErqtatTjIvSq750g3UHPEiCao8QA==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
+
+  '@ai-sdk/openai@4.0.60':
+    resolution: {integrity: sha512-Wx8bRN/zD+jDujT7HDbU1tC66h0a5kNEMG1DDrILfUgil56IJ9JMeBrzGqDw56IspmcXFG6uRpRnuK8AEQeKgg==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -5327,6 +5336,12 @@ snapshots:
       '@ai-sdk/provider-utils': 5.0.36(zod@4.6.6)
       cross-spawn: 7.0.6
       pkce-challenge: 5.0.1
+      zod: 4.6.6
+
+  '@ai-sdk/openai@4.0.60(zod@4.6.6)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.10
+      '@ai-sdk/provider-utils': 5.0.36(zod@4.6.6)
       zod: 4.6.6
 
   '@ai-sdk/provider-utils@4.0.40(zod@4.6.6)':
