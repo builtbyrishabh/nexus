@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -14,7 +14,9 @@ export type ContextRunner = "codex" | "claude";
 export class ContextUsageLimitError extends Error {}
 
 async function runContextPrompt(runner: ContextRunner, prompt: string): Promise<string> {
-  const cwd = await mkdtemp(join(tmpdir(), "nexus-ingest-"));
+  const scratch = await mkdtemp(join(tmpdir(), "nexus-ingest-"));
+  const codexHome = join(scratch, "codex-home");
+  const cwd = runner === "codex" ? join(scratch, "workspace") : scratch;
   const output = join(cwd, "context.json");
   // Prompts contain untrusted transcript text. Disable tools and give Codex a read allowlist.
   const args = runner === "codex"
@@ -35,6 +37,13 @@ async function runContextPrompt(runner: ContextRunner, prompt: string): Promise<
         "--restricted", "--safe-mode", "--no-session-persistence",
       ];
   try {
+    if (runner === "codex") {
+      // Codex loads global AGENTS.md even with --ignore-user-config.
+      const callerCodexHome = process.env.CODEX_HOME || join(homedir(), ".codex");
+      await mkdir(codexHome, { mode: 0o700 });
+      await copyFile(join(callerCodexHome, "auth.json"), join(codexHome, "auth.json"));
+      await mkdir(cwd);
+    }
     // Use the local subscription credentials. Keep API keys and database access in the parent.
     const result = exec(runner, args, {
       cwd,
@@ -43,7 +52,7 @@ async function runContextPrompt(runner: ContextRunner, prompt: string): Promise<
         NODE_ENV: process.env.NODE_ENV,
         PATH: process.env.PATH,
         ...(runner === "codex"
-          ? { CODEX_HOME: process.env.CODEX_HOME }
+          ? { CODEX_HOME: codexHome }
           : { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR }),
       },
       timeout: 15 * 60_000,
@@ -66,7 +75,7 @@ async function runContextPrompt(runner: ContextRunner, prompt: string): Promise<
     const code = error instanceof Error && "code" in error ? ` (${error.code})` : "";
     throw new Error(`${runner} context runner failed${code}`);
   } finally {
-    await rm(cwd, { recursive: true, force: true });
+    await rm(scratch, { recursive: true, force: true });
   }
 }
 
