@@ -412,7 +412,7 @@ export const GOLDEN_SET: GoldenCase[] = [
   },
   {
     id: "garby-upfront-break-even",
-    query: "In Alex’s closing recap with Philip at Garby Disposal, which three costs add up to $208, and why did he want to collect more than that up front?",
+    query: "When Alex worked out what Garby Disposal should charge up front, which three costs made up the $208, and why did he want the first payment to exceed that amount?",
     expectedEvidence: [{ videoId: "Wr6n_zNKvMk", startSec: 2972 }],
     note: "$208: $50 in sales commission, $42 in labor, and $116 for bins. Collect more up front to keep growth cash-flow positive and avoid financing the bins.",
   },
