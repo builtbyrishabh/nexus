@@ -1,5 +1,5 @@
 /**
- * The golden set: fixed questions over the 91 public Alex Hormozi videos any eval user can read.
+ * The golden set: fixed questions over the public Alex Hormozi catalog any eval user can read.
  * The first 36 cases date to the original catalog, mainly around Keys Roofing and Smile
  * Match Dentistry. The Bitcoin question became answerable as the catalog grew. The next 30 cover
  * newer videos, stress-test retrieval of older moments on crowded topics, and add cross-video,
@@ -128,7 +128,7 @@ export const GOLDEN_SET: GoldenCase[] = [
     query: "What did Alex recommend about how the dental practice collects payment, and what happened?",
     expectedEvidence: [
       { videoId: DENTAL, startSec: 687 },
-      { videoId: DENTAL, startSec: 2101 },
+      { videoId: DENTAL, startSec: 2068 },
     ],
     note: "Pay now: credit card or financing, downsell to payment plan; 'you can't half-finish your mouth'. Result: $160K/mo → on track for $500K.",
   },
@@ -167,7 +167,7 @@ export const GOLDEN_SET: GoldenCase[] = [
     query: "What is the virtuous cycle of pricing that Alex describes?",
     expectedEvidence: [
       { videoId: DENTAL, startSec: 887 },
-      { videoId: "ZuJryiwxjDw", startSec: 2123 },
+      { videoId: "ZuJryiwxjDw", startSec: 2137 },
       { videoId: "OQf2Ba-Lp_4", startSec: 425 },
     ],
     note: "More you charge → better customer → overdeliver → more profit → better talent → overdeliver; premium/cosmetic goods see demand rise with price. Told in three videos.",
@@ -175,7 +175,7 @@ export const GOLDEN_SET: GoldenCase[] = [
   {
     id: "sales-motion-two-levers",
     query: "What are the two levers in a sales motion?",
-    expectedEvidence: [{ videoId: DENTAL, startSec: 1247 }],
+    expectedEvidence: [{ videoId: DENTAL, startSec: 1255 }],
     note: "Qualification (right people show up) and education (right mindset); in-person, no downside to educating more.",
   },
   {
@@ -243,7 +243,7 @@ export const GOLDEN_SET: GoldenCase[] = [
     query: "What results did Keys Roofing and Smile Match Dentistry report after following Alex's advice?",
     expectedEvidence: [
       { videoId: ROOFING, startSec: 1406 },
-      { videoId: DENTAL, startSec: 2101 },
+      { videoId: DENTAL, startSec: 2068 },
     ],
     note: "Roofing: ~$247K, 62 reviews, 85 services. Dental: from ~$160K/month to about $500K.",
   },
