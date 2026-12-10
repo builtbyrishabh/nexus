@@ -73,13 +73,23 @@ async function main() {
       console.log("| Video ID | Title | Publish date | Duration (s) |");
       console.log("| --- | --- | --- | ---: |");
       let count = 0;
+      let failed = 0;
       for await (const upload of discoverDatedYoutubeUploads(values.channel, { since, limit })) {
+        if ("status" in upload) {
+          console.error(describe(upload));
+          failed++;
+          continue;
+        }
         const { title, publishedOn, durationSec } = upload.publication;
         const escapedTitle = title.replaceAll("|", "\\|").replace(/\s+/g, " ");
         console.log(`| ${upload.externalId} | ${escapedTitle} | ${publishedOn} | ${durationSec} |`);
         count++;
       }
       console.log(`\nDiscovered **${count}** regular uploads.`);
+      if (failed > 0) {
+        console.error(`${failed} video metadata lookups failed.`);
+        process.exitCode = 1;
+      }
       return;
     }
     const tag = opts.creatorHandle ? ` as ${opts.creatorHandle}` : "";
@@ -89,6 +99,7 @@ async function main() {
       since,
       loader: youtubeLoader,
       ingest: (ref, loader) => ingestSource(ref, loader, opts),
+      serial: context.data !== undefined,
       onResult: since ? (outcome) => console.log(describe(outcome)) : undefined,
       shouldStop: (error) => (since !== undefined && isYouTubeThrottled(error))
         || error instanceof ContextUsageLimitError,

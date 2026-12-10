@@ -6,6 +6,7 @@ import { db } from "~/server/db";
 import { chunk as chunkTable, source as sourceTable } from "~/server/db/schema";
 import type { NewChunk } from "~/server/db/schema";
 import type {
+  SourceFailure,
   SourceLoader,
   SourceMeta,
   SourceProvenance,
@@ -22,7 +23,7 @@ import { toVideoId, youtubeLoader } from "~/server/ingest/youtube-loader";
 export type IngestResult =
   | { status: "ingested"; ref: SourceRef; sourceId: string; title: string; chunks: number }
   | { status: "skipped"; ref: SourceRef; sourceId: string; title: string; reason: SkipReason }
-  | { status: "failed"; ref: SourceRef; error: unknown };
+  | SourceFailure;
 
 export type SkipReason = "stt-final" | "unchanged";
 

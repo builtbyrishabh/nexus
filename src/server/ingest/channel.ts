@@ -21,26 +21,31 @@ export async function ingestChannel(
     since?: string;
     loader: SourceLoader;
     ingest: Ingest;
+    serial?: boolean;
     onResult?: (outcome: IngestResult) => void;
     shouldStop?: (error: unknown) => boolean;
   },
 ): Promise<IngestResult[]> {
-  const { limit, since, loader, ingest, onResult, shouldStop } = opts;
+  const { limit, since, loader, ingest, serial, onResult, shouldStop } = opts;
   return pMap(
     loader.discover(scope, { limit, since }),
-    async (ref): Promise<IngestResult> => {
+    async (item): Promise<IngestResult> => {
       let outcome: IngestResult;
-      try {
-        outcome = await ingest(ref, loader);
-      } catch (error) {
-        outcome = { status: "failed", ref, error };
+      if ("status" in item) {
+        outcome = item;
+      } else {
+        try {
+          outcome = await ingest(item, loader);
+        } catch (error) {
+          outcome = { status: "failed", ref: item, error };
+        }
       }
       onResult?.(outcome);
       if (outcome.status === "failed" && shouldStop?.(outcome.error)) throw outcome.error;
       return outcome;
     },
-    // Dated discovery and caption requests share one YouTube IP budget.
-    { concurrency: since || env.SUPADATA_API_KEY ? 1 : IN_FLIGHT },
+    // Local CLI runners stop on quota errors. Dated discovery and captions share YouTube's IP budget.
+    { concurrency: serial || since || env.SUPADATA_API_KEY ? 1 : IN_FLIGHT },
   );
 }
 

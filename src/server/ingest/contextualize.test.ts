@@ -19,14 +19,16 @@ describe("contextPrompt", () => {
 });
 
 describe("batched contexts", () => {
-  it("keeps batches in chunk order and retries only the batch with the wrong count", async () => {
+  it("reorders numbered responses and retries only the batch with a duplicate number", async () => {
     const doc = { title: "The Sales Funnel", text: "Full transcript goes here." };
     const chunks = Array.from({ length: 127 }, (_, index) => `Chunk ${index + 1}`);
     const blurbs = chunks.map((chunk) => `Blurb for ${chunk}`);
+    const firstBatch = blurbs.slice(0, 125).map((blurb, index) => ({ n: index + 1, blurb }));
+    const lastBatch = blurbs.slice(125).map((blurb, index) => ({ n: index + 1, blurb }));
     const runPrompt = vi.fn()
-      .mockResolvedValueOnce(JSON.stringify(blurbs.slice(0, 125)))
-      .mockResolvedValueOnce(JSON.stringify(blurbs.slice(126)))
-      .mockResolvedValueOnce(JSON.stringify(blurbs.slice(125)));
+      .mockResolvedValueOnce(JSON.stringify(firstBatch.reverse()))
+      .mockResolvedValueOnce(JSON.stringify(lastBatch.map((entry) => ({ ...entry, n: 1 }))))
+      .mockResolvedValueOnce(JSON.stringify(lastBatch.reverse()));
 
     await expect(localContextualizer("codex", runPrompt)(doc, chunks)).resolves.toEqual(blurbs);
     const finalPrompt = batchContextPrompt(doc, chunks.slice(125));
@@ -36,7 +38,7 @@ describe("batched contexts", () => {
     expect(runPrompt).toHaveBeenNthCalledWith(3, "codex", expect.stringContaining(`${finalPrompt}\nThe previous response`));
   });
 
-  it("asks for one ordered blurb per numbered chunk using the title and full transcript", () => {
+  it("asks for one blurb per numbered chunk using the title and full transcript", () => {
     const prompt = batchContextPrompt(
       { title: "The Sales Funnel", text: "Full transcript goes here." },
       ["First chunk", "Second chunk"],
@@ -44,27 +46,33 @@ describe("batched contexts", () => {
     expect(prompt).toContain("<document>\nTitle: The Sales Funnel\n\nFull transcript goes here.\n</document>");
     expect(prompt).toContain('<chunk number="1">\nFirst chunk\n</chunk>');
     expect(prompt).toContain('<chunk number="2">\nSecond chunk\n</chunk>');
-    expect(prompt).toContain("exactly 2 strings, ordered by chunk number");
+    expect(prompt).toContain('{"n":1,"blurb":"Context for chunk 1."}');
+    expect(prompt).toContain("each chunk number from 1 to 2 exactly once");
     expect(prompt).toContain("Name the specific topic, person, or idea");
   });
 
-  it("keeps valid blurbs in order and rejects bad JSON, blank blurbs, and the wrong count", () => {
-    expect(parseBatchContexts('[" First. ", "Second."]', 2)).toEqual(["First.", "Second."]);
-    for (const invalid of ["broken JSON", '["First."]', '["First.", " "]', '["First.", 2]']) {
+  it("trims blurbs and rejects invalid JSON or incomplete chunk coverage", () => {
+    expect(parseBatchContexts('[{"n":2,"blurb":"Second."},{"n":1,"blurb":" First. "}]', 2))
+      .toEqual(["First.", "Second."]);
+    for (const invalid of [
+      "broken JSON",
+      '[{"n":1,"blurb":"First."}]',
+      '[{"n":1,"blurb":"First."},{"n":2,"blurb":" "}]',
+      '[{"n":1,"blurb":"First."},{"n":3,"blurb":"Second."}]',
+    ]) {
       expect(() => parseBatchContexts(invalid, 2)).toThrow();
     }
   });
 
-  it("marks overlapping chunks inline in a large transcript", () => {
+  it("gives repeated chunks distinct numbers without changing a large transcript", () => {
     const filler = "a".repeat(850_000);
+    const transcript = `Repeated passage.\n${filler}\nRepeated passage.`;
     const prompt = batchContextPrompt(
-      { title: "The Sales Funnel", text: `${filler}\nStart of the chunk, middle, then the end.` },
-      ["Start of the chunk, middle", "middle, then the end."],
+      { title: "The Sales Funnel", text: transcript },
+      ["Repeated passage.", "Repeated passage."],
     );
-    expect(prompt).toContain(
-      "[BEGIN CHUNK 1]\nStart of the chunk, \n[BEGIN CHUNK 2]\nmiddle\n[END CHUNK 1]\n, then the end.\n[END CHUNK 2]",
-    );
-    expect(prompt).toContain(filler);
-    expect(prompt.match(/middle/g)).toHaveLength(1);
+    expect(prompt).toContain(`${transcript}\n</document>`);
+    expect(prompt).toContain('<chunk number="1">\nRepeated passage.\n</chunk>');
+    expect(prompt).toContain('<chunk number="2">\nRepeated passage.\n</chunk>');
   });
 });

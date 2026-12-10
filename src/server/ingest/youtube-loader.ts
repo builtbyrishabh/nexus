@@ -10,6 +10,7 @@ import { parseYouTubeScope } from "~/lib/youtube-url";
 import type {
   ChannelScope,
   Segment,
+  SourceFailure,
   SourceLoader,
   SourceMeta,
   SourceRef,
@@ -251,15 +252,24 @@ function getInnertube(): Promise<Innertube> {
     let ready = false;
     const session = withDeadline(
       Innertube.create({
-        fetch: (input, init) => {
+        fetch: async (input, init) => {
+          if (!ready) startup.signal.throwIfAborted();
           const signals = [init?.signal, ready ? undefined : startup.signal, metadataSignal.getStore()];
           const active = signals.filter((s): s is AbortSignal => s instanceof AbortSignal);
-          return fetchYouTube(input, active.length ? { ...init, signal: AbortSignal.any(active) } : init);
+          try {
+            return await fetchYouTube(input, active.length ? { ...init, signal: AbortSignal.any(active) } : init);
+          } catch (error) {
+            if (!ready && isYouTubeThrottled(error)) startup.abort(error);
+            throw error;
+          }
         },
       }),
       INNERTUBE_SESSION_TIMEOUT_MS,
       "Innertube session start",
-    ).then((yt) => {
+    ).finally(() => {
+      // youtubei.js can swallow both startup fetch errors and return a fallback session.
+      startup.signal.throwIfAborted();
+    }).then((yt) => {
       ready = true;
       return yt;
     });
@@ -367,10 +377,17 @@ export async function* uploadsSince(
     limit?: number;
     loadUpload: (ref: SourceRef) => Promise<DatedUpload | undefined>;
   },
-): AsyncGenerator<DatedUpload> {
+): AsyncGenerator<DatedUpload | SourceFailure> {
   let yielded = 0;
   for await (const ref of refs) {
-    const upload = await loadUpload(ref);
+    let upload: DatedUpload | undefined;
+    try {
+      upload = await loadUpload(ref);
+    } catch (error) {
+      if (isYouTubeThrottled(error)) throw error;
+      yield { status: "failed", ref, error };
+      continue;
+    }
     if (!upload) continue; // YouTube lists some broadcasts alongside regular videos.
     if (upload.publication.publishedOn < since) return;
     yield upload;
@@ -385,7 +402,7 @@ async function loadDatedUpload(ref: SourceRef): Promise<DatedUpload | undefined>
   const { title, author, duration, is_live_content, is_upcoming } = info.basic_info;
   if (is_live_content || is_upcoming) return undefined;
   const playerError = playabilityError(ref.externalId, info);
-  if (isYouTubeThrottled(playerError)) throw playerError;
+  if (playerError) throw playerError;
 
   const microformat = info.page[0].microformat;
   // Keep YouTube's calendar date even when its timestamp includes a time zone.
@@ -406,7 +423,7 @@ async function loadDatedUpload(ref: SourceRef): Promise<DatedUpload | undefined>
 export async function* discoverDatedYoutubeUploads(
   scope: ChannelScope,
   opts: { since: string; limit?: number },
-): AsyncGenerator<DatedUpload> {
+): AsyncGenerator<DatedUpload | SourceFailure> {
   const { channel } = await loadChannel(scope);
   yield* uploadsSince(discoverVideos(channel, { paced: true }), { ...opts, loadUpload: loadDatedUpload });
 }

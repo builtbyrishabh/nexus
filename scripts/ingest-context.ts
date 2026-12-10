@@ -16,15 +16,23 @@ export class ContextUsageLimitError extends Error {}
 async function runContextPrompt(runner: ContextRunner, prompt: string): Promise<string> {
   const cwd = await mkdtemp(join(tmpdir(), "nexus-ingest-"));
   const output = join(cwd, "context.json");
+  // Prompts contain untrusted transcript text. Disable tools and give Codex a read allowlist.
   const args = runner === "codex"
     ? [
         "exec", "--model", "gpt-6.1-terra", "-c", 'model_reasoning_effort="medium"',
-        "--ignore-user-config", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check",
+        "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check",
+        "--disable", "shell_tool", "--disable", "shell_snapshot", "--disable", "view_image",
+        "--disable", "apps", "--disable", "plugins", "--disable", "hooks",
+        "--disable", "multi_agent_v2", "-c", "agents.enabled=false",
+        "-c", 'web_search="disabled"', "-c", 'approval_policy="never"',
+        "-c", "project_doc_max_bytes=0", "-c", 'default_permissions="ingest"',
+        "-c", 'permissions.ingest.filesystem={":minimal"="read",":workspace_roots"="read"}',
+        "-c", "permissions.ingest.network.enabled=false",
         "--json", "--output-last-message", output, "-",
       ]
     : [
         "-p", "--model", "claude-haiku-5-5", "--tools", "", "--strict-mcp-config",
-        "--safe-mode", "--no-session-persistence",
+        "--restricted", "--safe-mode", "--no-session-persistence",
       ];
   try {
     // Use the local subscription credentials. Keep API keys and database access in the parent.
@@ -34,8 +42,9 @@ async function runContextPrompt(runner: ContextRunner, prompt: string): Promise<
         HOME: homedir(),
         NODE_ENV: process.env.NODE_ENV,
         PATH: process.env.PATH,
-        CODEX_HOME: process.env.CODEX_HOME,
-        CLAUDE_CONFIG_DIR: join(homedir(), ".claude-alt"),
+        ...(runner === "codex"
+          ? { CODEX_HOME: process.env.CODEX_HOME }
+          : { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR }),
       },
       timeout: 15 * 60_000,
       maxBuffer: 8 * 1024 * 1024,
@@ -71,7 +80,7 @@ export function localContextualizer(runner: ContextRunner, runPrompt = runContex
       for (let attempt = 0; ; attempt++) {
         const output = await runPrompt(runner, attempt === 0
           ? prompt
-          : `${prompt}\nThe previous response did not match the required JSON format. Check that the array has exactly ${batch.length} strings.`);
+          : `${prompt}\nThe previous response did not match the required JSON format. Check that every number from 1 to ${batch.length} appears exactly once and has a nonblank blurb.`);
         try {
           contexts.push(...parseBatchContexts(output, batch.length));
           break;
