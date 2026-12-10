@@ -252,33 +252,12 @@ jobs:
       - name: Restore subscription login
         id: auth
         if: steps.codex-user.outputs.ready == 'true'
-        env:
-          CODEX_SUBSCRIPTION_AUTH: ${{ secrets.CODEX_SUBSCRIPTION_AUTH }}
-          GH_TOKEN: ${{ secrets.CODEX_AUTH_PAT }}
-        run: |
-          set -euo pipefail
-          auth="$RUNNER_TEMP/screenshot-codex/auth.json"
-          printf '%s' "$CODEX_SUBSCRIPTION_AUTH" | python3 .github/scripts/codex-subscription-auth.py "$auth"
-          # Verify write-back before the proxy can rotate the refresh token.
-          gh secret set CODEX_SUBSCRIPTION_AUTH --repo "$GITHUB_REPOSITORY" < "$auth"
-          echo "ready=true" >> "$GITHUB_OUTPUT"
-          python3 .github/scripts/codex-credential-proxy.py refresh "$auth"
-          # Save a rotated login before anything can interrupt the run; the old one no longer works.
-          for attempt in 1 2 3 4 5; do
-            gh secret set CODEX_SUBSCRIPTION_AUTH --repo "$GITHUB_REPOSITORY" < "$auth" && break
-            (( attempt < 5 )) || { echo "::error::Could not save the refreshed subscription login"; exit 1; }
-            sleep $(( attempt * 10 ))
-          done
-          # A clean environment: the proxy serves the agent's requests, so it keeps no step secrets.
-          nohup env -i PATH="$PATH" python3 .github/scripts/codex-credential-proxy.py serve "$auth" 18899 \
-            > "$RUNNER_TEMP/screenshot-codex/proxy.log" 2>&1 &
-          for _ in $(seq 50); do
-            curl -s -o /dev/null http://127.0.0.1:18899/ && exit 0
-            sleep 0.2
-          done
-          echo "::error::The credential proxy did not start"
-          tail -n 20 "$RUNNER_TEMP/screenshot-codex/proxy.log"
-          exit 1
+        uses: ./.github/actions/codex-subscription
+        with:
+          auth: ${{ secrets.CODEX_SUBSCRIPTION_AUTH }}
+          pat: ${{ secrets.CODEX_AUTH_PAT }}
+          dir: ${{ runner.temp }}/screenshot-codex
+          port: 18899
       - name: Run Codex screenshot agent
         id: codex
         if: steps.auth.outputs.ready == 'true'

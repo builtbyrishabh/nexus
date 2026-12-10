@@ -3,11 +3,11 @@ import {
   createContextPrecisionScorer,
   createFaithfulnessScorer,
 } from "@mastra/evals/scorers/prebuilt";
-import { generateText, gateway, Output } from "ai";
+import { generateText, Output } from "ai";
 import { z } from "zod";
 
-import { env } from "~/env";
 import type { GoldenCase } from "~/server/evals/golden";
+import { judgeModel } from "~/server/evals/judge-model";
 import type { AxisScores } from "~/server/evals/summary";
 
 const unsupportedAnswerSchema = z.object({
@@ -28,7 +28,7 @@ function questionWithHistory({ query, history }: JudgeInput): string {
 /** Classify the behavior semantically instead of matching one required refusal sentence. */
 export async function assessUnsupportedAnswer(input: JudgeInput): Promise<boolean> {
   const { output } = await generateText({
-    model: gateway(env.EVAL_MODEL),
+    model: judgeModel(),
     output: Output.object({ schema: unsupportedAnswerSchema }),
     prompt: `Classify whether this assistant response clearly declines to make an unsupported catalog claim.
 
@@ -61,7 +61,7 @@ ${input.answer}`,
  * - Context Precision: are the retrieved contexts relevant, and ranked relevant-first? (retrieval)
  */
 export async function scoreAnswer(input: JudgeInput): Promise<AxisScores> {
-  const model = gateway(env.EVAL_MODEL);
+  const model = judgeModel();
   const run = { input: questionWithHistory(input), output: input.answer };
 
   const [faithfulness, answerRelevancy, contextPrecision] = await Promise.all([

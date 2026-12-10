@@ -1,0 +1,99 @@
+name: Eval
+
+# Runs the golden set (`pnpm eval`) when a pull request changes how answers are made, and posts
+# the scores on the pull request. Answers come from the production agent and model; only the
+# judge runs on the ChatGPT subscription, through the same credential proxy as PR screenshots.
+# Not a required check: a red run means the gate thresholds failed, which can be judge noise.
+# Run it by hand: gh workflow run eval.yml --ref <branch>
+on:
+  pull_request:
+    paths:
+      - src/server/retrieval/**
+      - src/server/mastra/**
+      - src/server/evals/**
+      - src/server/domain/citations.ts
+      - src/server/gateway-model.ts
+      - src/env.js
+      - scripts/eval.ts
+      - .github/workflows/eval.yml
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  eval:
+    name: Golden set
+    # Pull request code runs with these secrets, so only branches of this repository get them.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Shares the subscription login with PR screenshots; see .github/actions/codex-subscription.
+    concurrency:
+      group: codex-subscription
+      queue: max
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Restore subscription login
+        uses: ./.github/actions/codex-subscription
+        with:
+          auth: ${{ secrets.CODEX_SUBSCRIPTION_AUTH }}
+          pat: ${{ secrets.CODEX_AUTH_PAT }}
+          dir: ${{ runner.temp }}/eval-codex
+          port: 18898
+      - name: Run the golden set
+        id: eval
+        env:
+          DATABASE_URL: ${{ secrets.EVAL_DATABASE_URL }}
+          EVAL_USER_ID: ${{ secrets.EVAL_USER_ID }}
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          EVAL_CODEX_BASE_URL: http://127.0.0.1:18898/backend-api/codex
+        run: |
+          set -o pipefail
+          pnpm eval | tee "$RUNNER_TEMP/eval.log"
+      - name: Post the scores
+        if: ${{ !cancelled() && steps.eval.outcome != 'skipped' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ steps.eval.outcome }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/eval.log"
+          touch "$log"
+          [[ $OUTCOME == success ]] && verdict="✅ Eval gate passed" || verdict="❌ Eval gate failed"
+          {
+            echo "### $verdict"
+            echo
+            echo "Commit ${GITHUB_SHA::7} · [run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+            echo
+            echo '```'
+            # The summary rows, then any case that missed its expected behavior.
+            grep -E '^  [a-z]' "$log" || echo "(no summary; see the run log)"
+            grep -E '^▸ .*✗' "$log" | cut -c1-200 || true
+            echo '```'
+          } > "$RUNNER_TEMP/comment.md"
+          cat "$RUNNER_TEMP/comment.md" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -n $PR ]]; then
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --edit-last --create-if-none --body-file "$RUNNER_TEMP/comment.md"
+          fi
+      - name: Remove subscription login
+        if: always()
+        run: |
+          pkill -f codex-credential-proxy.py || true
+          rm -rf "$RUNNER_TEMP/eval-codex"

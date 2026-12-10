@@ -45,6 +45,11 @@ export const env = createEnv({
     RERANK_MODEL: z.string().default("cohere/rerank-v5-fast"),
     /** LLM judge for the eval scorers (Faithfulness/Answer-Relevancy/Context-Precision). */
     EVAL_MODEL: z.string().default("openai/gpt-6-luna"),
+    /**
+     * Codex backend base URL for the eval judge (CI's codex-credential-proxy.py). Set, the judge
+     * runs on the ChatGPT subscription instead of the AI Gateway.
+     */
+    EVAL_CODEX_BASE_URL: z.string().url().optional(),
     /** Clerk user whose persisted source library the production eval exercises. */
     EVAL_USER_ID: z.string().min(1).optional(),
     /**
@@ -100,6 +105,7 @@ export const env = createEnv({
     EMBED_MODEL: process.env.EMBED_MODEL,
     RERANK_MODEL: process.env.RERANK_MODEL,
     EVAL_MODEL: process.env.EVAL_MODEL,
+    EVAL_CODEX_BASE_URL: process.env.EVAL_CODEX_BASE_URL,
     EVAL_USER_ID: process.env.EVAL_USER_ID,
     TRANSCRIBE_FALLBACK: process.env.TRANSCRIBE_FALLBACK,
     ASSEMBLYAI_API_KEY: process.env.ASSEMBLYAI_API_KEY,
