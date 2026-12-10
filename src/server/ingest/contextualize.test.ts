@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { contextPrompt, contextualizeChunks } from "~/server/ingest/contextualize";
 
-import { localContextGenerator } from "../../../scripts/ingest-context";
+import { ContextUsageLimitError, localContextGenerator } from "../../../scripts/ingest-context";
 
 const doc = { title: "The Sales Funnel", text: "Full transcript goes here." };
 
@@ -82,5 +82,30 @@ process.stdout.write([process.env.USER, args[args.indexOf("--model") + 1], proce
 
     await expect(localContextGenerator("claude", "claude-opus-5-5").generate("prompt"))
       .resolves.toBe("operator claude-opus-5-5 ");
+  });
+
+  it("lets in-flight CLIs finish and clean up before rethrowing a quota error", async () => {
+    // Fake Codex: the "quota" chunk fails at once; the others answer after a delay. Each call
+    // logs when it starts and ends.
+    await fakeCli("codex", `const { appendFileSync, readFileSync, writeFileSync } = require("node:fs");
+const chunk = readFileSync(0, "utf8").match(/<chunk>\\n(.*)\\n<\\/chunk>/)[1];
+const log = (event) => appendFileSync(__dirname + "/../calls.log", event + " " + chunk + "\\n");
+log("start");
+if (chunk === "quota") { console.error("You've hit your usage limit"); process.exit(1); }
+setTimeout(() => {
+  log("end");
+  writeFileSync(process.argv[process.argv.indexOf("--output-last-message") + 1], "Context");
+}, 300);
+`);
+    await mkdir(join(root, "tmp"));
+    vi.stubEnv("TMPDIR", join(root, "tmp"));
+
+    const run = contextualizeChunks(doc, ["quota", "a", "b", "c", "d"], localContextGenerator("codex"));
+
+    await expect(run).rejects.toBeInstanceOf(ContextUsageLimitError);
+    const calls = (await readFile(join(root, "calls.log"), "utf8")).trim().split("\n").sort();
+    // Four ran at once; every sibling finished, and "d" never started after the failure.
+    expect(calls).toEqual(["end a", "end b", "end c", "start a", "start b", "start c", "start quota"]);
+    await expect(readdir(join(root, "tmp"))).resolves.toEqual([]);
   });
 });

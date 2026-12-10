@@ -1,5 +1,5 @@
 import { generateText } from "ai";
-import pMap from "p-map";
+import pMap, { pMapSkip } from "p-map";
 
 import { env } from "~/env";
 import { gatewayModel } from "~/server/gateway-model";
@@ -52,15 +52,28 @@ const gatewayGenerator: ContextGenerator = {
 /**
  * Generate one context blurb per chunk, all situated against the same full transcript. Returns
  * a blurb per input chunk, in order — the pipeline prepends each to its chunk before embedding.
+ * On the first failure no new chunk starts; the calls already in flight settle before that
+ * error is rethrown, so a caller that exits on it (quota) leaves no generator work running.
  */
-export function contextualizeChunks(
+export async function contextualizeChunks(
   doc: ContextDocument,
   chunkTexts: string[],
   { generate, concurrency }: ContextGenerator = gatewayGenerator,
 ): Promise<string[]> {
-  return pMap(
+  let failure: { error: unknown } | undefined;
+  const blurbs = await pMap(
     chunkTexts,
-    async (text) => (await generate(contextPrompt(doc, text))).trim(),
+    async (text) => {
+      if (failure) return pMapSkip;
+      try {
+        return (await generate(contextPrompt(doc, text))).trim();
+      } catch (error) {
+        failure ??= { error };
+        return pMapSkip;
+      }
+    },
     { concurrency },
   );
+  if (failure) throw failure.error;
+  return blurbs;
 }
