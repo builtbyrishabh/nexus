@@ -46,8 +46,8 @@ async function denseSearch(
 ): Promise<string[]> {
   return db.transaction(async (tx) => {
     // Keep scanning HNSW past inaccessible chunks, in strict distance order for rank-based RRF.
-    // ef_search 100 recovered neighbors the default 40 missed. `true` makes both settings
-    // transaction-local, so they never leak to other pooled clients.
+    // ef_search 100 recovered neighbors pgvector's default ef_search of 40 missed.
+    // `true` makes both settings transaction-local, so they never leak to other pooled clients.
     await tx.execute(sql`
       SELECT
         set_config('hnsw.iterative_scan', 'strict_order', true),
