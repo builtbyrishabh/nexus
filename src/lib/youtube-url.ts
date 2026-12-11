@@ -1,5 +1,3 @@
-import { z } from "zod";
-
 /** A bare YouTube video ID, as it appears in `watch?v=`. */
 export const youtubeVideoId = /^[A-Za-z0-9_-]{11}$/;
 const channelId = /^UC[A-Za-z0-9_-]{22}$/;
@@ -52,15 +50,43 @@ export function parseYouTubeScope(input: string): YouTubeScope | null {
   return id && youtubeVideoId.test(id) ? { kind: "video", id, url } : null;
 }
 
-export const youTubeScopeSchema = z.string().trim()
-  .min(1, "Enter a YouTube source.")
-  .max(500, "Enter a YouTube source of 500 characters or fewer.")
-  .refine(
-    (value) => parseYouTubeScope(value) !== null,
-    "Enter a YouTube channel URL, @handle, channel ID, or video.",
-  );
-
 export function isSecureYouTubeVideoUrl(value: string): boolean {
   const scope = parseYouTubeScope(value);
   return scope?.kind === "video" && scope.url?.protocol === "https:";
+}
+
+/** Keep only the source identity when handing a tab to Nexus or a provider. */
+export function canonicalYouTubeUrl(input: string): string | null {
+  const scope = parseYouTubeScope(input);
+  if (!scope) return null;
+  if (scope.kind === "video") return `https://www.youtube.com/watch?v=${scope.id}`;
+  if (scope.kind === "channel-id") return `https://www.youtube.com/channel/${scope.id}`;
+
+  const segments = scope.url.pathname.split("/");
+  const path = segments[1]?.startsWith("@") ? segments.slice(0, 2) : segments.slice(0, 3);
+  return `https://www.youtube.com${path.join("/")}`;
+}
+
+/**
+ * Nexus's one creator identity: YouTube's @handle lowercased, else the stable channel ID.
+ * `vanity` is a channel URL or a bare @handle (as Chrome reports it).
+ */
+export function creatorHandleOf(
+  vanity: string | undefined,
+  channelId: string,
+): string {
+  const creator = vanity ? parseYouTubeScope(vanity) : null;
+  return (creator?.kind === "channel-url" && creatorHandleFromUrl(creator.url)) || channelId;
+}
+
+export function creatorHandleFromUrl(url: URL): string | undefined {
+  const [, prefix, id] = url.pathname.split("/");
+  if (prefix === "channel") return id;
+  if (prefix?.startsWith("@")) {
+    try {
+      return decodeURIComponent(prefix.slice(1)).toLowerCase();
+    } catch {
+      return undefined;
+    }
+  }
 }

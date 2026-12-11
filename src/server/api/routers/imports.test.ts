@@ -2,31 +2,36 @@ import { TRPCError } from "@trpc/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { db } from "~/server/db";
+import { ImportRefusedError } from "~/server/domain/channel-import";
 
 const service = vi.hoisted(() => ({
   get: vi.fn(),
   list: vi.fn(),
-  preview: vi.fn(),
   retry: vi.fn(),
   start: vi.fn(),
+  browserStart: vi.fn(),
+  upload: vi.fn(),
+  failure: vi.fn(),
 }));
 const library = vi.hoisted(() => ({
   list: vi.fn(),
   remove: vi.fn(),
+  admit: vi.fn(),
 }));
 const quota = vi.hoisted(() => ({ consume: vi.fn() }));
 
 vi.mock("~/server/imports/channel-import", () => ({
   getChannelImport: service.get,
   listChannelImports: service.list,
-  previewChannelImport: service.preview,
   retryFailedChannelImport: service.retry,
   startChannelImport: service.start,
-  ImportNotFoundError: class ImportNotFoundError extends Error {},
-  ImportNotRetryableError: class ImportNotRetryableError extends Error {},
+  startBrowserImport: service.browserStart,
+  uploadBrowserCapture: service.upload,
+  reportBrowserCaptureFailure: service.failure,
 }));
 vi.mock("~/server/domain/source-library", () => ({
   listOwnedSources: library.list,
+  admitLibraryVideos: library.admit,
   removeOwnedSource: library.remove,
 }));
 vi.mock("~/server/usage-quota", () => ({ consumeDailyQuota: quota.consume }));
@@ -37,6 +42,7 @@ const retryableJob = {
   id: jobId,
   status: "failed",
   summary: { failed: 1 },
+  items: [{ status: "failed", videoId: "5e37ZT3SQbk" }],
 };
 const viewer = (userId: string | null) =>
   userId ? { id: userId, isGuest: userId.startsWith("guest_") } : null;
@@ -47,20 +53,7 @@ describe("imports router ownership boundary", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     quota.consume.mockResolvedValue(true);
-  });
-
-  it("previews a trimmed scope before starting work", async () => {
-    service.preview.mockResolvedValue({
-      channelId: "UC123",
-      creatorHandle: "creator",
-      displayName: "Creator",
-      importLimit: 3,
-    });
-
-    await expect(caller("user-a").preview({ scope: " @creator " })).resolves.toMatchObject({
-      channelId: "UC123",
-    });
-    expect(service.preview).toHaveBeenCalledWith("@creator");
+    library.admit.mockResolvedValue({ newIds: [], remaining: 10 });
   });
 
   it.each([
@@ -69,8 +62,11 @@ describe("imports router ownership boundary", () => {
     "UF8uR6Z6KLc",
     "https://youtu.be/UF8uR6Z6KLc?t=65",
   ])("accepts a supported YouTube scope", async (scope) => {
-    await caller("user-a").preview({ scope });
-    expect(service.preview).toHaveBeenCalledWith(scope);
+    service.start.mockResolvedValueOnce({ jobId });
+    await expect(caller("user-a").start({ scope })).resolves.toEqual({ jobId });
+    expect(service.start).toHaveBeenCalledWith("user-a", scope);
+    // A video is admitted by ID (an owned one is free); a channel needs one free slot.
+    expect(library.admit).toHaveBeenCalledWith("user-a", scope.includes("UF8uR6Z6KLc") ? ["UF8uR6Z6KLc"] : undefined);
   });
 
   it.each([
@@ -82,11 +78,9 @@ describe("imports router ownership boundary", () => {
     "https://www.youtube.com/playlist?list=PLxyz",
     "https://www.youtube.com/shorts/too-short",
     `@${"x".repeat(500)}`,
-  ])("rejects invalid scopes before preview or import work", async (scope) => {
+  ])("rejects invalid scopes before import work", async (scope) => {
     const user = caller("user-a");
-    await expect(user.preview({ scope })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(user.start({ scope })).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    expect(service.preview).not.toHaveBeenCalled();
     expect(service.start).not.toHaveBeenCalled();
     expect(quota.consume).not.toHaveBeenCalled();
   });
@@ -160,6 +154,7 @@ describe("imports router ownership boundary", () => {
       jobId,
     });
     expect(service.retry).toHaveBeenCalledWith("user-a", jobId);
+    expect(library.admit).toHaveBeenCalledWith("user-a", ["5e37ZT3SQbk"]);
   });
 
   it("does not retry after the daily import quota is exhausted", async () => {
@@ -192,6 +187,26 @@ describe("imports router ownership boundary", () => {
     });
     expect(quota.consume).not.toHaveBeenCalled();
     expect(service.retry).not.toHaveBeenCalled();
+  });
+
+  it("refuses a full library before spending a daily allowance", async () => {
+    library.admit.mockRejectedValue(new ImportRefusedError("FORBIDDEN", "Library video limit reached"));
+    await expect(caller("user-a").start({ scope: "@creator" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(quota.consume).not.toHaveBeenCalled();
+    expect(service.start).not.toHaveBeenCalled();
+    service.get.mockResolvedValue(retryableJob);
+    await expect(caller("user-a").retryFailures({ jobId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(quota.consume).not.toHaveBeenCalled();
+  });
+
+  it("browser Resume cannot spend relaunch quota, while explicit failed recapture can retry active jobs", async () => {
+    service.get.mockResolvedValue({ ...retryableJob, inputMode: "browser", status: "processing", summary: { failed: 0 } });
+    await expect(caller("user-a").retryFailures({ jobId })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(quota.consume).not.toHaveBeenCalled();
+    service.get.mockResolvedValue({ ...retryableJob, inputMode: "browser", status: "processing" });
+    service.retry.mockResolvedValue({ jobId });
+    await expect(caller("user-a").retryFailures({ jobId })).resolves.toEqual({ jobId });
+    expect(quota.consume).toHaveBeenCalledExactlyOnceWith("user-a", "import");
   });
 
   it("requires authentication", async () => {

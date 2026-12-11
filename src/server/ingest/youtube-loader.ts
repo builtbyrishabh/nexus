@@ -5,7 +5,7 @@ import { Innertube, Log } from "youtubei.js";
 import { YoutubeTranscript } from "youtube-transcript";
 
 import { env } from "~/env";
-import { parseYouTubeScope } from "~/lib/youtube-url";
+import { creatorHandleFromUrl, creatorHandleOf, parseYouTubeScope } from "~/lib/youtube-url";
 import type {
   ChannelScope,
   Segment,
@@ -60,7 +60,7 @@ export function toSeconds(transcript: TranscriptEntry[]): Segment[] {
   }));
 }
 
-type VideoMeta = Partial<Pick<SourceMeta, "title" | "author">>;
+type VideoMeta = Pick<Partial<SourceMeta>, "title" | "author" | "creatorHandle">;
 
 /**
  * Title and author, free when possible. oEmbed answers 401 for videos whose owner disabled
@@ -73,7 +73,11 @@ async function fetchMeta(videoId: string, url: string): Promise<VideoMeta> {
   const fallback = env.SUPADATA_API_KEY
     ? await fetchSupadataMeta(url, env.SUPADATA_API_KEY)
     : await innertubeMeta(videoId);
-  return { title: oembed.title ?? fallback?.title, author: oembed.author ?? fallback?.author };
+  return {
+    title: oembed.title ?? fallback?.title,
+    author: oembed.author ?? fallback?.author,
+    creatorHandle: oembed.creatorHandle,
+  };
 }
 
 async function oembedMeta(url: string): Promise<VideoMeta> {
@@ -83,8 +87,16 @@ async function oembedMeta(url: string): Promise<VideoMeta> {
       { signal: AbortSignal.timeout(10_000) },
     );
     if (!res.ok) return {};
-    const data = (await res.json()) as { title?: unknown; author_name?: unknown };
-    return { title: metaText(data.title), author: metaText(data.author_name) };
+    const data = (await res.json()) as { title?: unknown; author_name?: unknown; author_url?: unknown };
+    const authorUrl = metaText(data.author_url);
+    const creator = authorUrl ? parseYouTubeScope(authorUrl) : null;
+    return {
+      title: metaText(data.title),
+      author: metaText(data.author_name),
+      creatorHandle: creator?.kind === "channel-url"
+        ? creatorHandleFromUrl(creator.url)
+        : undefined,
+    };
   } catch {
     return {};
   }
@@ -287,24 +299,6 @@ export type DiscoveredYouTubeChannel = {
   refs: SourceRef[];
 };
 
-/** Prefer YouTube's canonical @handle, with its stable channel id as the fallback identity. */
-export function creatorHandleOf(
-  vanityUrl: string | undefined,
-  channelId: string,
-): string {
-  if (vanityUrl) {
-    try {
-      const segment = new URL(vanityUrl).pathname.split("/").filter(Boolean)[0];
-      if (segment?.startsWith("@") && segment.length > 1) {
-        return decodeURIComponent(segment.slice(1)).toLowerCase();
-      }
-    } catch {
-      // External metadata can be malformed; the stable channel id remains valid.
-    }
-  }
-  return channelId;
-}
-
 async function* discoverVideos(
   channel: Pick<YouTubeChannel, "getVideos">,
   limit?: number,
@@ -383,6 +377,7 @@ export const youtubeLoader: SourceLoader = {
       title: meta.title ?? videoId,
       url,
       author: meta.author,
+      creatorHandle: meta.creatorHandle,
     };
   },
 };

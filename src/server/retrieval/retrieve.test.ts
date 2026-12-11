@@ -52,6 +52,9 @@ describe("retrieval source-library scope", () => {
       expect(query.sql).toContain("us.user_id =");
       expect(query.sql).toContain("s.user_id =");
       expect(query.sql).toContain("s.creator_handle =");
+      expect(query.sql).toContain("coalesce(s.creator_handle, (");
+      expect(query.sql).toContain('"Nexus_channel_import"."user_id" = us.user_id');
+      expect(query.sql).toContain('"Nexus_channel_import_item"."source_id" = s.id');
       expect(query.params).toContain("user-1");
       expect(query.params).toContain("alex");
       expect(query.params).toContain("alexhormozi");

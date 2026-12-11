@@ -38,12 +38,24 @@ export function summarizeImport(
 export function canRetryImport(
   status: ImportJobStatus,
   failedItems: number,
+  inputMode: ChannelImport["inputMode"] = "server",
 ): boolean {
+  if (inputMode === "browser") return failedItems > 0;
   return (
     status === "queued" ||
     status === "failed" ||
     (status === "completed" && failedItems > 0)
   );
+}
+
+/** An import request Nexus refuses; `code` is the tRPC error the imports router maps it to. */
+export class ImportRefusedError extends Error {
+  constructor(
+    readonly code: "BAD_REQUEST" | "NOT_FOUND" | "FORBIDDEN" | "CONFLICT",
+    message: string = code,
+  ) {
+    super(message);
+  }
 }
 
 /** Persist a bounded, user-safe error string instead of provider objects or stack traces. */

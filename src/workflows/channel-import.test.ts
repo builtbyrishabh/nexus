@@ -1,5 +1,7 @@
 vi.mock("server-only", () => ({}));
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FatalError } from "workflow";
+import { ImportRefusedError } from "~/server/domain/channel-import";
 
 const mockEnv = vi.hoisted(() => ({ SUPADATA_API_KEY: undefined as string | undefined }));
 vi.mock("~/env", () => ({ env: mockEnv }));
@@ -22,9 +24,65 @@ vi.mock("workflow", async (importOriginal) => ({
   createHook: workflow.createHook,
 }));
 
+const persistence = vi.hoisted(() => ({
+  findJob: vi.fn(),
+  set: vi.fn(),
+  values: vi.fn(),
+  insertedItems: vi.fn(),
+  updatedRows: vi.fn(),
+}));
+const library = vi.hoisted(() => ({ admit: vi.fn(), reuse: vi.fn() }));
+vi.mock("~/server/domain/source-library", () => ({
+  admitLibraryVideos: library.admit, reusableLibraryVideo: library.reuse,
+  attachSourceToUser: vi.fn(),
+}));
+const providers = vi.hoisted(() => ({
+  discoverChannel: vi.fn(),
+  ingestSource: vi.fn(),
+}));
+
+vi.mock("~/server/db", () => {
+  const tx = {
+    select: () => ({ from: () => ({ where: () => ({ for: async () => [] }) }) }),
+    insert: () => ({
+      values: (rows: unknown) => {
+        persistence.values(rows);
+        return {
+          onConflictDoNothing: () => ({ returning: persistence.insertedItems }),
+        };
+      },
+    }),
+    update: () => ({
+      set: (patch: unknown) => {
+        persistence.set(patch);
+        return { where: () => ({ returning: persistence.updatedRows }) };
+      },
+    }),
+  };
+  return {
+    db: {
+      ...tx,
+      query: {
+        channelImport: { findFirst: persistence.findJob },
+        channelImportItem: { findFirst: async () => undefined },
+      },
+      select: () => ({
+        from: () => ({ where: () => ({ orderBy: async () => [] }) }),
+      }),
+      transaction: async (work: (executor: typeof tx) => unknown) => work(tx),
+    },
+  };
+});
+vi.mock("~/server/ingest/youtube-loader", () => ({
+  discoverYoutubeChannel: providers.discoverChannel,
+  youtubeLoader: {},
+}));
+vi.mock("~/server/ingest/pipeline", () => ({ ingestSource: providers.ingestSource }));
+
 import { IN_FLIGHT } from "~/server/ingest/channel";
 import {
   runChannelImport,
+  runBrowserItem,
   settleImportItems,
 } from "~/workflows/channel-import";
 
@@ -115,5 +173,86 @@ describe("channel import orchestration", () => {
 
     await expect(result).rejects.toThrow("could not record failure");
     expect(siblingFinished).toBe(true);
+  });
+});
+
+describe("new YouTube import jobs", () => {
+  const job = { id: "job-1", userId: "user-1", creatorHandle: null, startedAt: null };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    persistence.updatedRows.mockResolvedValue([]);
+    library.admit.mockResolvedValue({ newIds: [], remaining: 10 });
+    library.reuse.mockResolvedValue(undefined);
+  });
+
+  it("indexes just the requested video without discovering its channel", async () => {
+    const externalId = "5e37ZT3SQbk";
+    const ref = { kind: "youtube_video", externalId };
+    persistence.findJob.mockResolvedValue({ ...job, scope: `https://youtu.be/${externalId}` });
+    persistence.insertedItems.mockResolvedValueOnce([{ id: "item-1", externalId }]);
+    persistence.updatedRows.mockResolvedValueOnce([{ jobId: job.id }]);
+    providers.ingestSource.mockResolvedValueOnce({
+      status: "ingested", ref, title: "TED talk", sourceId: "source-1", chunks: 1,
+    });
+
+    await runChannelImport(job.id);
+
+    expect(providers.discoverChannel).not.toHaveBeenCalled();
+    expect(persistence.values).toHaveBeenCalledWith([{ jobId: job.id, externalId, position: 0 }]);
+    expect(persistence.set).toHaveBeenCalledWith({ status: "processing", creatorHandle: null });
+    expect(providers.ingestSource).toHaveBeenCalledExactlyOnceWith(
+      ref, expect.any(Object), { intent: "library-import", creatorHandle: undefined },
+    );
+
+  });
+
+  it("browser jobs bypass batch discovery/finalization and use a capture-only loader after one claim", async () => {
+    const capture = { videoId: "5e37ZT3SQbk", title: "TED", author: "TED", channelId: "UCAuUUnT6oDeKwE6v1NGQxug", handle: "@TED", durationSec: 984, segments: [{ text: "caption", startSec: 1, endSec: 2 }] };
+    persistence.findJob.mockResolvedValue({ ...job, inputMode: "browser" });
+    await runChannelImport(job.id);
+    expect(persistence.set).not.toHaveBeenCalled();
+    expect(providers.discoverChannel).not.toHaveBeenCalled();
+    persistence.updatedRows.mockResolvedValueOnce([{ jobId: job.id }]);
+    providers.ingestSource.mockImplementationOnce(async (_ref, loader) => {
+      expect(await loader.loadTranscript()).toEqual({ provenance: "captions", segments: capture.segments });
+      expect(await loader.loadMeta()).toMatchObject({ title: "TED", externalId: capture.videoId });
+      await expect(loader.discover().next()).rejects.toThrow("cannot discover");
+      return { status: "ingested", sourceId: "source-1", title: "TED" };
+    });
+    await runBrowserItem(job.id, "item-1", capture);
+    expect(providers.ingestSource).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ creatorHandle: "ted", browserImport: { uploaderId: job.userId } }));
+    expect(providers.discoverChannel).not.toHaveBeenCalled();
+    await runBrowserItem(job.id, "item-1", capture);
+    expect(providers.ingestSource).toHaveBeenCalledOnce();
+    persistence.updatedRows.mockRejectedValueOnce(new Error("step crashed"));
+    await runBrowserItem(job.id, "item-2", capture);
+    expect(persistence.set).toHaveBeenCalledWith({ status: "failed", error: "step crashed" });
+  });
+
+  it("bounds web channel discovery and refuses indexing when the library fills", async () => {
+    const externalId = "5e37ZT3SQbk";
+    persistence.findJob.mockResolvedValue({ ...job, inputMode: "server", scope: "@TED" });
+    const full = new ImportRefusedError("FORBIDDEN", "Library video limit reached");
+    library.admit.mockResolvedValueOnce({ newIds: [], remaining: 1 }).mockRejectedValue(full);
+    providers.discoverChannel.mockResolvedValue({ refs: [{ externalId }], creatorHandle: "TED" });
+    persistence.insertedItems.mockResolvedValueOnce([{ id: "item-1", externalId }]);
+    persistence.updatedRows.mockResolvedValueOnce([{ jobId: job.id }]);
+    await runChannelImport(job.id);
+    expect(providers.discoverChannel).toHaveBeenCalledWith("@TED", 1);
+    expect(providers.ingestSource).not.toHaveBeenCalled();
+    expect(persistence.set).toHaveBeenCalledWith({ status: "failed", error: "Library video limit reached" });
+  });
+
+  it("fails a malformed saved scope without discovering or indexing anything", async () => {
+    persistence.findJob.mockResolvedValue({ ...job, scope: "https://example.com/video" });
+
+    await expect(runChannelImport(job.id)).rejects.toBeInstanceOf(FatalError);
+    expect(persistence.set).toHaveBeenCalledWith(expect.objectContaining({
+      status: "failed", error: "The import has an invalid YouTube source",
+    }));
+    expect(persistence.values).not.toHaveBeenCalled();
+    expect(providers.discoverChannel).not.toHaveBeenCalled();
+    expect(providers.ingestSource).not.toHaveBeenCalled();
   });
 });
