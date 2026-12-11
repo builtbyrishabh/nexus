@@ -1,8 +1,6 @@
-import { z } from "zod";
-
 /** A bare YouTube video ID, as it appears in `watch?v=`. */
 export const youtubeVideoId = /^[A-Za-z0-9_-]{11}$/;
-const channelId = /^UC[A-Za-z0-9_-]{22}$/;
+export const youtubeChannelId = /^UC[A-Za-z0-9_-]{22}$/;
 const channelHandle = /^@[\p{L}\p{M}\p{N}_.·-]+$/u;
 const channelHosts = new Set(["youtube.com", "www.youtube.com", "m.youtube.com"]);
 const channelPath = /^\/(?:@[^/]+|(?:channel|c|user)\/[^/]+)(?:\/(?:featured|videos|shorts|streams|live|playlists|community|posts|releases|podcasts|about|channels|store))?$/;
@@ -16,7 +14,7 @@ type YouTubeScope =
 export function parseYouTubeScope(input: string): YouTubeScope | null {
   const value = input.trim();
   if (youtubeVideoId.test(value)) return { kind: "video", id: value, url: null };
-  if (channelId.test(value)) return { kind: "channel-id", id: value };
+  if (youtubeChannelId.test(value)) return { kind: "channel-id", id: value };
   if (channelHandle.test(value)) {
     return { kind: "channel-url", url: new URL(`https://www.youtube.com/${value}`) };
   }
@@ -41,7 +39,7 @@ export function parseYouTubeScope(input: string): YouTubeScope | null {
   } else if (channelHosts.has(url.hostname)) {
     if (channelPath.test(path)) {
       const [, prefix, channel] = path.split("/");
-      if (prefix === "channel" && !channelId.test(channel ?? "")) return null;
+      if (prefix === "channel" && !youtubeChannelId.test(channel ?? "")) return null;
       return { kind: "channel-url", url };
     }
     id = path === "/watch"
@@ -52,15 +50,19 @@ export function parseYouTubeScope(input: string): YouTubeScope | null {
   return id && youtubeVideoId.test(id) ? { kind: "video", id, url } : null;
 }
 
-export const youTubeScopeSchema = z.string().trim()
-  .min(1, "Enter a YouTube source.")
-  .max(500, "Enter a YouTube source of 500 characters or fewer.")
-  .refine(
-    (value) => parseYouTubeScope(value) !== null,
-    "Enter a YouTube channel URL, @handle, channel ID, or video.",
-  );
-
 export function isSecureYouTubeVideoUrl(value: string): boolean {
   const scope = parseYouTubeScope(value);
   return scope?.kind === "video" && scope.url?.protocol === "https:";
+}
+
+/** Keep only the source identity when handing a tab to Nexus or a provider. */
+export function canonicalYouTubeUrl(input: string): string | null {
+  const scope = parseYouTubeScope(input);
+  if (!scope) return null;
+  if (scope.kind === "video") return `https://www.youtube.com/watch?v=${scope.id}`;
+  if (scope.kind === "channel-id") return `https://www.youtube.com/channel/${scope.id}`;
+
+  const segments = scope.url.pathname.split("/");
+  const path = segments[1]?.startsWith("@") ? segments.slice(0, 2) : segments.slice(0, 3);
+  return `https://www.youtube.com${path.join("/")}`;
 }

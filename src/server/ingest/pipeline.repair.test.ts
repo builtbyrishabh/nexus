@@ -142,3 +142,18 @@ describe("ingestSource — a lookup outage during a transcript change", () => {
     expect(sqlOf(set.author).sql).toBe('coalesce(excluded.author, "Nexus_source"."author")');
   });
 });
+
+it("reuses a source in a library import without rewriting its content or metadata", async () => {
+  vi.clearAllMocks();
+  mocks.findFirst.mockResolvedValueOnce({ ...brokenRow, title: "Shared title" });
+
+  await expect(ingestSource(ref, loader, { intent: "library-import" })).resolves.toMatchObject({
+    status: "skipped",
+    reason: "already-indexed",
+    sourceId: "source-1",
+    title: "Shared title",
+  });
+  expect(loader.loadTranscript).not.toHaveBeenCalled();
+  expect(loader.loadMeta).not.toHaveBeenCalled();
+  expect(mocks.set).not.toHaveBeenCalled();
+});

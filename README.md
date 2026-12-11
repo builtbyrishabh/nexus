@@ -112,11 +112,22 @@ library unless ownership is assigned separately. Use the Sources page for the no
 AssemblyAI transcription is an opt-in fallback for videos without captions. Set
 `TRANSCRIBE_FALLBACK=true` only when you intend to use it.
 
-For hosted imports, set `SUPADATA_API_KEY` on the server. Nexus requests existing
+For hosted imports, set `SUPADATA_API_KEY` on the server. Nexus discovers
+recent uploads through Supadata and requests existing
 timestamped captions with Supadata's `mode=native` (one API credit per video);
 it does not request Supadata AI transcription. When YouTube's free oEmbed lookup
 can't supply a video's title or author (it refuses videos with embedding disabled),
 Nexus asks Supadata's metadata endpoint, which costs one more credit for that video.
+
+To import from the current Chrome tab, run `pnpm extension:build` and load
+`generated/chrome-extension` from Chrome's **Extensions → Developer mode →
+Load unpacked** screen. Open a YouTube video or channel, then click **Open in
+Nexus**. Sources uses your Nexus web session and offers to import the video or
+up to three recent channel uploads. After you start the import, progress is
+available in Sources even if you close Chrome.
+
+Set `NEXUS_EXTENSION_ORIGIN` when building the extension for a local or preview
+Nexus deployment.
 Without a key, local runs fetch captions and that fallback metadata directly from YouTube. Keep `TRANSCRIBE_FALLBACK=false` on Vercel while
 YouTube blocks its audio downloads.
 

@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { start } from "workflow/api";
 import { after } from "next/server";
 import { captureEvent } from "~/server/telemetry";
+import { parseYouTubeScope } from "~/lib/youtube-url";
 
 import { db } from "~/server/db";
 import {
@@ -36,10 +37,14 @@ const terminalHistoryLimit = 20;
 export class ImportNotRetryableError extends Error {}
 export class ImportNotFoundError extends Error {}
 
-/** Resolve the canonical channel identity before a user confirms paid/long-running work. */
+/** Resolve the target before a user confirms the import. */
 export async function previewChannelImport(scope: string) {
+  const target = parseYouTubeScope(scope);
+  if (target?.kind === "video") return { kind: "video", videoId: target.id } as const;
+
   const resolved = await discoverYoutubeChannel(scope.trim(), 1);
   return {
+    kind: "channel" as const,
     channelId: resolved.channelId,
     creatorHandle: resolved.creatorHandle,
     displayName: resolved.displayName ?? resolved.creatorHandle,

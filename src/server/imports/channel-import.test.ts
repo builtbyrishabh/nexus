@@ -80,6 +80,7 @@ describe("channel import launch", () => {
     });
 
     await expect(previewChannelImport(" @Creator ")).resolves.toEqual({
+      kind: "channel",
       channelId: "UC123",
       creatorHandle: "creator",
       displayName: "Creator Name",
@@ -87,6 +88,14 @@ describe("channel import launch", () => {
     });
     expect(mocks.discover).toHaveBeenCalledWith("@Creator", 1);
     expect(mocks.start).not.toHaveBeenCalled();
+  });
+
+  it("keeps a video link scoped to a single video", async () => {
+    await expect(previewChannelImport("https://youtu.be/5e37ZT3SQbk")).resolves.toEqual({
+      kind: "video",
+      videoId: "5e37ZT3SQbk",
+    });
+    expect(mocks.discover).not.toHaveBeenCalled();
   });
 
   it("lists recent owned jobs with summaries derived from their items", async () => {

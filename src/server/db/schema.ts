@@ -62,8 +62,7 @@ export const source = createTable(
     title: text("title").notNull(),
     url: text("url").notNull(),
     author: text("author"), // channel name (free-text, as the platform reports it)
-    // Stable creator slug retained as source metadata. Chat retrieval currently searches the
-    // complete ingested catalog.
+    // Creator identity for library grouping and scoped retrieval.
     creatorHandle: text("creator_handle"),
     publishedAt: timestamp("published_at", { withTimezone: true }),
     contentHash: text("content_hash").notNull(), // idempotent re-ingest
@@ -98,7 +97,7 @@ export const userSource = createTable(
   (t) => [primaryKey({ columns: [t.userId, t.sourceId] })],
 );
 
-/** One authenticated request to import the latest uploads from a YouTube channel. */
+/** One authenticated request to import a YouTube video or a channel's recent uploads. */
 export const channelImport = createTable(
   "channel_import",
   {

@@ -1,7 +1,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 
-import type { Segment } from "~/server/domain/types";
+import { canonicalYouTubeUrl, youtubeChannelId, youtubeVideoId } from "~/lib/youtube-url";
+import type { Segment, SourceRef } from "~/server/domain/types";
 import { metaText } from "~/server/ingest/meta-text";
 
 const transcriptResponse = z.object({
@@ -12,6 +13,14 @@ const transcriptResponse = z.object({
   })),
 });
 const jobStatus = z.object({ status: z.enum(["queued", "active", "completed", "failed"]) });
+const channelResponse = z.object({
+  id: z.string().regex(youtubeChannelId),
+  name: z.string().trim().min(1),
+  handle: z.string().trim().min(1).nullish(),
+});
+const channelVideosResponse = z.object({
+  videoIds: z.array(z.string().regex(youtubeVideoId)),
+});
 
 async function request(url: URL, apiKey: string, signal: AbortSignal): Promise<Response> {
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -34,6 +43,42 @@ async function request(url: URL, apiKey: string, signal: AbortSignal): Promise<R
     return response;
   }
   throw new Error("Supadata retry limit reached");
+}
+
+/** Resolve a channel once, then request its regular uploads by the canonical ID. */
+export async function discoverSupadataChannel(
+  scope: string,
+  limit: number,
+  apiKey: string,
+) {
+  const channelUrl = new URL("https://api.supadata.ai/v1/youtube/channel");
+  channelUrl.searchParams.set("id", canonicalYouTubeUrl(scope) ?? scope);
+  const signal = AbortSignal.timeout(45_000);
+  const channel = await request(channelUrl, apiKey, signal);
+  if (!channel.ok) {
+    throw new Error(`Could not resolve YouTube channel (Supadata HTTP ${channel.status})`);
+  }
+  const identity = channelResponse.safeParse(await channel.json());
+  if (!identity.success) throw new Error("Supadata returned invalid channel details");
+
+  const videosUrl = new URL("https://api.supadata.ai/v1/youtube/channel/videos");
+  videosUrl.searchParams.set("id", identity.data.id);
+  videosUrl.searchParams.set("type", "video");
+  videosUrl.searchParams.set("limit", String(limit));
+  const videos = await request(videosUrl, apiKey, signal);
+  if (!videos.ok) {
+    throw new Error(`Could not list YouTube uploads (Supadata HTTP ${videos.status})`);
+  }
+  const uploads = channelVideosResponse.safeParse(await videos.json());
+  if (!uploads.success) throw new Error("Supadata returned an invalid upload list");
+
+  const refs: SourceRef[] = [...new Set(uploads.data.videoIds)]
+    .slice(0, limit)
+    .map((externalId) => ({ kind: "youtube_video", externalId }));
+  return {
+    creatorHandle: identity.data.handle?.replace(/^@/, "").toLowerCase() || identity.data.id,
+    refs,
+  };
 }
 
 /** Title and author for one video. Undefined on any failure: metadata never fails an import. */

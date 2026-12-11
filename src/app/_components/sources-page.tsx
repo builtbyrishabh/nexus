@@ -1,6 +1,6 @@
 "use client";
 
-import { Show, SignInButton } from "@clerk/nextjs";
+import { Show, SignInButton, useUser } from "@clerk/nextjs";
 import {
   AlertCircle,
   CheckCircle2,
@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
+import { parseAsString, useQueryStates } from "nuqs";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -34,10 +35,17 @@ import {
   importStatusLabel,
   isActiveImport,
 } from "~/app/_components/source-view";
-import { isSecureYouTubeVideoUrl, youTubeScopeSchema } from "~/lib/youtube-url";
+import { youTubeScopeSchema } from "~/lib/youtube-import-input";
+import {
+  canonicalYouTubeUrl,
+  isSecureYouTubeVideoUrl,
+  parseYouTubeScope,
+} from "~/lib/youtube-url";
+import { CHANNEL_IMPORT_LIMIT } from "~/server/domain/channel-import";
 import { api, type RouterOutputs } from "~/trpc/react";
 
 type ImportPreview = RouterOutputs["imports"]["preview"];
+const importQuery = { import: parseAsString, job: parseAsString };
 
 /** User-owned source library plus the durable YouTube import workflow. */
 export function SourcesPage() {
@@ -48,7 +56,12 @@ export function SourcesPage() {
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [activeCreator, setActiveCreator] = useState("all");
-  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [{ import: linkedInput, job: selectedJobId }, setImportQuery] =
+    useQueryStates(importQuery);
+  const handoff = linkedInput ? canonicalYouTubeUrl(linkedInput) : null;
+  const returnUrl = handoff
+    ? `/sources?${new URLSearchParams({ import: handoff })}`
+    : "/sources";
   const activeJobIds = useRef(new Set<string>());
 
   const sources = api.imports.sources.useQuery();
@@ -71,7 +84,8 @@ export function SourcesPage() {
 
   const startImport = api.imports.start.useMutation({
     onSuccess: ({ jobId }) => {
-      setSelectedJobId(jobId);
+      activeJobIds.current.add(jobId);
+      void setImportQuery({ import: null, job: jobId });
       setPreview(null);
       setScope("");
       void utils.imports.list.invalidate();
@@ -82,6 +96,7 @@ export function SourcesPage() {
     startImport.error?.data?.zodError?.fieldErrors;
   const retryImport = api.imports.retryFailures.useMutation({
     onSuccess: ({ jobId }) => {
+      activeJobIds.current.add(jobId);
       void utils.imports.byId.invalidate({ jobId });
       void utils.imports.list.invalidate();
     },
@@ -159,7 +174,7 @@ export function SourcesPage() {
         <div className="mb-8">
           <h1 className="text-3xl font-semibold tracking-tight">Sources</h1>
           <p className="mt-2 max-w-2xl text-muted-foreground">
-            Add YouTube creators to your library, follow import progress, and manage
+            Add YouTube videos and channels to your library, follow import progress, and manage
             what Nexus can use in answers.
           </p>
         </div>
@@ -172,36 +187,50 @@ export function SourcesPage() {
             <div>
               <h2 className="font-semibold">Add a YouTube source</h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Paste a channel URL, @handle, channel ID, or a video from the channel.
+                {handoff
+                  ? "Confirm the source you opened from YouTube."
+                  : "Paste a video link, channel URL, @handle, or channel ID."}
               </p>
             </div>
           </div>
 
           {/* Imports need an account; guests browse the shared catalog below. */}
           <Show when="signed-in">
-            <form
-              className="flex flex-col gap-2 sm:flex-row"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void resolveScope();
-              }}
-            >
-              <Input
-                value={scope}
-                onChange={(event) => {
-                  setScope(event.currentTarget.value);
-                  setPreview(null);
-                  setPreviewError(null);
-                }}
-                placeholder="https://youtube.com/@creator"
-                aria-label="YouTube channel, handle, or video"
-                className="h-10 flex-1"
+            {handoff ? (
+              <ChromeImport
+                url={handoff}
+                pending={startImport.isPending}
+                onImport={() => startImport.mutate({ scope: handoff })}
               />
-              <Button type="submit" disabled={!scope.trim() || previewing} className="h-10">
-                {previewing ? <Loader2 className="animate-spin" /> : <CirclePlay />}
-                Preview source
-              </Button>
-            </form>
+            ) : (
+              <form
+                className="flex flex-col gap-2 sm:flex-row"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void resolveScope();
+                }}
+              >
+                <Input
+                  value={scope}
+                  onChange={(event) => {
+                    setScope(event.currentTarget.value);
+                    setPreview(null);
+                    setPreviewError(null);
+                  }}
+                  name="scope"
+                  autoComplete="off"
+                  placeholder="https://youtube.com/@creator"
+                  aria-label="YouTube channel, handle, or video"
+                  className="h-10 flex-1"
+                />
+                <Button type="submit" disabled={!scope.trim() || previewing} className="h-10">
+                  {previewing
+                    ? <Loader2 className="motion-safe:animate-spin" aria-hidden />
+                    : <CirclePlay aria-hidden />}
+                  {previewing ? "Loading source…" : "Preview source"}
+                </Button>
+              </form>
+            )}
 
             {previewError && (
               <p role="alert" className="mt-3 flex items-start gap-2 text-sm text-destructive">
@@ -209,12 +238,16 @@ export function SourcesPage() {
               </p>
             )}
 
-            {preview && (
+            {!handoff && preview && (
               <div className="mt-4 flex flex-col gap-4 rounded-xl border bg-muted/40 p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
-                  <p className="font-medium">{preview.displayName}</p>
+                  <p className="font-medium">
+                    {preview.kind === "video" ? "YouTube video" : preview.displayName}
+                  </p>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    @{preview.creatorHandle} · latest {preview.importLimit} uploads
+                    {preview.kind === "video"
+                      ? preview.videoId
+                      : `@${preview.creatorHandle} · up to ${preview.importLimit} latest videos`}
                   </p>
                 </div>
                 <div className="flex shrink-0 gap-2">
@@ -225,26 +258,26 @@ export function SourcesPage() {
                     onClick={() => startImport.mutate({ scope: scope.trim() })}
                     disabled={startImport.isPending}
                   >
-                    {startImport.isPending && <Loader2 className="animate-spin" />}
-                    Start import
+                    {startImport.isPending && (
+                      <Loader2 className="motion-safe:animate-spin" aria-hidden />
+                    )}
+                    {startImport.isPending ? "Starting import…" : "Start import"}
                   </Button>
                 </div>
               </div>
             )}
 
             {startImport.error && (
-              <p className="mt-3 text-sm text-destructive">
-                {importFieldErrors?.scope?.[0] ?? startImport.error.message}
-              </p>
+              <div role="alert" className="mt-3 space-y-2 text-sm text-destructive">
+                <p>{importFieldErrors?.scope?.[0] ?? startImport.error.message}</p>
+                {startImport.error.data?.code === "UNAUTHORIZED" && (
+                  <ImportSignIn returnUrl={returnUrl} />
+                )}
+              </div>
             )}
           </Show>
           <Show when="signed-out">
-            <SignInButton>
-              <Button className="h-10">
-                <LogIn />
-                Sign in to add your channels
-              </Button>
-            </SignInButton>
+            <ImportSignIn returnUrl={returnUrl} />
           </Show>
         </section>
 
@@ -409,7 +442,7 @@ export function SourcesPage() {
                     <button
                       key={job.id}
                       type="button"
-                      onClick={() => setSelectedJobId(job.id)}
+                      onClick={() => { void setImportQuery({ job: job.id }); }}
                       className="w-full rounded-2xl border bg-card p-4 text-left transition hover:border-primary/40"
                     >
                       <div className="flex items-center justify-between gap-3">
@@ -535,6 +568,56 @@ export function SourcesPage() {
  * Namespaced with a reserved prefix so free-text values can never collide with
  * control sentinels like "all".
  */
+function ImportSignIn({ returnUrl }: { returnUrl: string }) {
+  return (
+    <SignInButton forceRedirectUrl={returnUrl} signUpForceRedirectUrl={returnUrl}>
+      <Button className="h-10">
+        <LogIn aria-hidden />
+        Sign in to import
+      </Button>
+    </SignInButton>
+  );
+}
+
+function ChromeImport({
+  url,
+  pending,
+  onImport,
+}: {
+  url: string;
+  pending: boolean;
+  onImport: () => void;
+}) {
+  const { user } = useUser();
+  const account = user?.primaryEmailAddress?.emailAddress ?? user?.fullName;
+  const isVideo = parseYouTubeScope(url)?.kind === "video";
+
+  return (
+    <div className="flex flex-col gap-4 rounded-xl border bg-muted/40 p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0 space-y-1">
+        <p className="font-medium">
+          {isVideo ? "Current YouTube video" : `Up to ${CHANNEL_IMPORT_LIMIT} recent YouTube videos`}
+        </p>
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          className="block break-all text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+        >
+          {url}
+        </a>
+        {account && (
+          <p className="break-words text-sm text-muted-foreground">Importing into {account}</p>
+        )}
+      </div>
+      <Button type="button" className="shrink-0" onClick={onImport} disabled={pending}>
+        {pending && <Loader2 className="motion-safe:animate-spin" aria-hidden />}
+        {pending ? "Starting import…" : isVideo ? "Import video" : "Import latest videos"}
+      </Button>
+    </div>
+  );
+}
+
 function creatorKey(source: {
   creatorHandle: string | null;
   author: string | null;

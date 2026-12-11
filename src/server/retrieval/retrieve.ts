@@ -2,7 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 
 import { db } from "~/server/db";
 import { chunk, source, userSource } from "~/server/db/schema";
-import { PUBLIC_CREATOR_HANDLE } from "~/server/domain/source-access";
+import { isSharedSource } from "~/server/domain/source-access";
 import type { Evidence } from "~/server/domain/types";
 import { embedQuery } from "~/server/ingest/embed";
 import {
@@ -39,6 +39,7 @@ type HydratedRow = {
  * type record to uuid[]". `sql.param` sends the array itself, which postgres-js serializes natively.
  */
 const uuidArray = (ids: string[]): SQL => sql`${sql.param(ids)}::uuid[]`;
+const sharedSource = isSharedSource(sql`s.creator_handle`, sql`s.metadata`);
 
 /** Dense retriever: pgvector cosine nearest-neighbors (HNSW). Returns chunk ids, best first. */
 async function denseSearch(
@@ -64,7 +65,7 @@ async function denseSearch(
       WHERE (
         us.user_id IS NOT NULL
         OR s.user_id = ${userId}
-        OR s.creator_handle = ${PUBLIC_CREATOR_HANDLE}
+        OR ${sharedSource}
       )
         ${creatorHandle ? sql`AND s.creator_handle = ${creatorHandle}` : sql``}
       ORDER BY c.embedding <=> ${qvec}::vector
@@ -96,7 +97,7 @@ async function sparseSearch(
       AND (
         us.user_id IS NOT NULL
         OR s.user_id = ${userId}
-        OR s.creator_handle = ${PUBLIC_CREATOR_HANDLE}
+        OR ${sharedSource}
       )
       ${creatorHandle ? sql`AND s.creator_handle = ${creatorHandle}` : sql``}
     ORDER BY ts_rank_cd(c.tsv, q) DESC

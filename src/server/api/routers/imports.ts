@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
-import { youTubeScopeSchema } from "~/lib/youtube-url";
+import { youTubeScopeSchema } from "~/lib/youtube-import-input";
 import {
   createTRPCRouter,
   protectedProcedure,
@@ -27,7 +27,7 @@ const jobIdSchema = z.string().uuid();
 const importInput = z.object({ scope: youTubeScopeSchema });
 
 /**
- * Channel-import operations. Reads are open to guests (who own nothing, so they see only the shared
+ * YouTube import operations. Reads are open to guests (who own nothing, so they see only the shared
  * catalog); anything that changes a library needs a signed-in user.
  */
 export const importsRouter = createTRPCRouter({

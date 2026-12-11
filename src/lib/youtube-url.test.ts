@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { isSecureYouTubeVideoUrl, parseYouTubeScope, youTubeScopeSchema } from "./youtube-url";
+import { youTubeScopeSchema } from "./youtube-import-input";
+import { canonicalYouTubeUrl, isSecureYouTubeVideoUrl, parseYouTubeScope } from "./youtube-url";
 
 const videoId = "UF8uR6Z6KLc";
 const channelId = "UC0123456789abcdefghijkl";
@@ -45,11 +46,21 @@ describe("YouTube scopes", () => {
     expect(parseYouTubeScope(value)).toBeNull();
     expect(youTubeScopeSchema.safeParse(value).success).toBe(false);
     expect(isSecureYouTubeVideoUrl(value)).toBe(false);
+    expect(canonicalYouTubeUrl(value)).toBeNull();
   });
 
   it("accepts a legacy HTTP video URL for import only", () => {
     const value = `http://www.youtube.com/watch/?v=${videoId}`;
     expect(youTubeScopeSchema.safeParse(value).success).toBe(true);
     expect(isSecureYouTubeVideoUrl(value)).toBe(false);
+  });
+
+  it("only hands the video or channel identity to Nexus", () => {
+    expect(canonicalYouTubeUrl(`https://youtu.be/${videoId}?si=tracking#fragment`))
+      .toBe(`https://www.youtube.com/watch?v=${videoId}`);
+    expect(canonicalYouTubeUrl("https://m.youtube.com/@creator/videos?tracking=private"))
+      .toBe("https://www.youtube.com/@creator");
+    expect(canonicalYouTubeUrl(channelId))
+      .toBe(`https://www.youtube.com/channel/${channelId}`);
   });
 });
