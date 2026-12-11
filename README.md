@@ -123,16 +123,41 @@ Without a key, local runs fetch captions and that fallback metadata directly fro
 To import from the current Chrome tab, run `pnpm extension:build` and load
 `generated/chrome-extension` from Chrome's **Extensions → Developer mode →
 Load unpacked** screen. Open a YouTube video or channel, then click **Open in
-Nexus**. Sources uses your Nexus web session and offers to import the video or
-up to three recent channel uploads. After you start the import, progress is
-available in Sources even if you close Chrome. On any other tab, the button opens
-Sources without a source, so paste a link there instead.
+Nexus**. Sources uses your Nexus web session and confirms the target and account.
+For channels, Chrome discovers the latest new videos, skips all videos already
+accessible in your library, and lets you choose how many fit in your remaining slots.
+The selected list stays fixed: videos without captions are reported without backfilling.
+
+Chrome captures timed captions one video at a time; Nexus acknowledges each upload
+only after Workflow durably accepts it. Accepted captions keep indexing if Chrome
+closes. Use **Resume capture** for waiting videos or **Retry failed videos** to
+recapture failures. Resume costs no daily import allowance; a new batch or explicit
+failed-item retry uses one. Missing or outdated extensions ask you to update/reload,
+while preserving the saved job. Browser jobs never call a server caption, metadata,
+audio or transcription provider. Contextualization and embedding still use your
+configured AI providers after acceptance.
 
 Set `NEXUS_EXTENSION_ORIGIN` when building the extension for a local or preview
-Nexus deployment.
+Nexus deployment (include its port). External messages accept only that exact origin.
+Caption acquisition adapts Defuddle's MIT-licensed IOS client and track selection;
+the complete notice is retained in the source and built worker. The unofficial
+YouTube client may need maintenance when YouTube changes it. Captures are bounded
+to 25 seconds and 1 MB of JSON with up to 10,000 timed segments.
 
-Videos imported through Sources stay private to the users who added them, even from the shared
-catalog's creator. A later `pnpm ingest` of that catalog can update their transcripts but keeps them private.
+Browser copies are private and immutable per uploader. Their real YouTube IDs remain
+separate from canonical CLI/server copies and other users' uploads. Removing a source
+revokes membership and frees capacity while retaining its uploader identity.
+
+`LIBRARY_VIDEO_LIMIT` defaults to 10 non-shared YouTube videos per user. Raise it in
+your self-hosted server environment and restart to allow a larger library. Shared
+catalog videos do not consume slots. Both web and browser imports check the limit
+before admission and before indexing/attachment; simultaneous in-flight imports can
+slightly exceed it. Existing libraries remain readable and removable at the limit.
+
+After merging this pre-launch schema change, run `pnpm db:push` on **each database**
+to add `uploader_id`, browser `input_mode`, and replace the old source identity pair
+with the single `(kind, external_id, uploader_id) NULLS NOT DISTINCT` constraint.
+No transition schema or compatibility rollout is needed before launch.
 
 ## Quality checks
 
@@ -149,6 +174,8 @@ Pull requests that change the answer path run the eval in CI and get the scores 
 Latest results: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## Pre-launch limits
+
+- Each library allows 10 non-shared YouTube videos by default (`LIBRARY_VIDEO_LIMIT`; see [Run locally](#run-locally)).
 
 - Chat requests are limited to 8,000 text characters and the latest 20 messages are sent to the model.
 - Signed-out visitors use the public demo: they chat with the shared catalog without an account, at

@@ -8,10 +8,14 @@ const service = vi.hoisted(() => ({
   list: vi.fn(),
   retry: vi.fn(),
   start: vi.fn(),
+  browserStart: vi.fn(),
+  upload: vi.fn(),
+  failure: vi.fn(),
 }));
 const library = vi.hoisted(() => ({
   list: vi.fn(),
   remove: vi.fn(),
+  capacity: vi.fn(),
 }));
 const quota = vi.hoisted(() => ({ consume: vi.fn() }));
 
@@ -20,11 +24,15 @@ vi.mock("~/server/imports/channel-import", () => ({
   listChannelImports: service.list,
   retryFailedChannelImport: service.retry,
   startChannelImport: service.start,
+  startBrowserImport: service.browserStart,
+  uploadBrowserCapture: service.upload,
+  reportBrowserCaptureFailure: service.failure,
   ImportNotFoundError: class ImportNotFoundError extends Error {},
   ImportNotRetryableError: class ImportNotRetryableError extends Error {},
 }));
 vi.mock("~/server/domain/source-library", () => ({
   listOwnedSources: library.list,
+  libraryVideoCapacity: library.capacity,
   removeOwnedSource: library.remove,
 }));
 vi.mock("~/server/usage-quota", () => ({ consumeDailyQuota: quota.consume }));
@@ -35,6 +43,7 @@ const retryableJob = {
   id: jobId,
   status: "failed",
   summary: { failed: 1 },
+  items: [{ status: "failed", videoId: "5e37ZT3SQbk" }],
 };
 const viewer = (userId: string | null) =>
   userId ? { id: userId, isGuest: userId.startsWith("guest_") } : null;
@@ -45,6 +54,7 @@ describe("imports router ownership boundary", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     quota.consume.mockResolvedValue(true);
+    library.capacity.mockResolvedValue({ limit: 10, used: 0, remaining: 10, skipIds: [] });
   });
 
   it.each([
@@ -175,6 +185,26 @@ describe("imports router ownership boundary", () => {
     });
     expect(quota.consume).not.toHaveBeenCalled();
     expect(service.retry).not.toHaveBeenCalled();
+  });
+
+  it("refuses a full library before spending a daily allowance", async () => {
+    library.capacity.mockResolvedValue({ limit: 10, used: 10, remaining: 0, skipIds: [] });
+    await expect(caller("user-a").start({ scope: "@creator" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(quota.consume).not.toHaveBeenCalled();
+    expect(service.start).not.toHaveBeenCalled();
+    service.get.mockResolvedValue(retryableJob);
+    await expect(caller("user-a").retryFailures({ jobId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(quota.consume).not.toHaveBeenCalled();
+  });
+
+  it("browser Resume cannot spend relaunch quota, while explicit failed recapture can retry active jobs", async () => {
+    service.get.mockResolvedValue({ ...retryableJob, inputMode: "browser", status: "processing", summary: { failed: 0 } });
+    await expect(caller("user-a").retryFailures({ jobId })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(quota.consume).not.toHaveBeenCalled();
+    service.get.mockResolvedValue({ ...retryableJob, inputMode: "browser", status: "processing" });
+    service.retry.mockResolvedValue({ jobId });
+    await expect(caller("user-a").retryFailures({ jobId })).resolves.toEqual({ jobId });
+    expect(quota.consume).toHaveBeenCalledExactlyOnceWith("user-a", "import");
   });
 
   it("requires authentication", async () => {

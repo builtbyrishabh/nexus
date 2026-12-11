@@ -21,7 +21,7 @@ it("commits completion before reporting, and SDK failure cannot fail or retry th
   mocks.set.mockReturnValue({ where: () => ({ returning: mocks.returning }) });
   mocks.returning.mockImplementation(async () => {
     mocks.committed = true;
-    return [{ userId: "user-1" }];
+    return [{ userId: "user-1", workflowRunId: "run-1" }];
   });
   mocks.captureImmediate.mockImplementation(async () => {
     mocks.committedAtCapture = mocks.committed;

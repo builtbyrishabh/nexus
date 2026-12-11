@@ -1,5 +1,6 @@
 import { and, desc, eq, or } from "drizzle-orm";
 
+import { env } from "~/env";
 import { db } from "~/server/db";
 import { source, userSource } from "~/server/db/schema";
 import {
@@ -11,7 +12,7 @@ type AllowedCreator = SourceLibrary["allowedCreators"][number];
 const sharedSource = isSharedSource(source.creatorHandle, source.metadata);
 const creatorHandle = libraryCreatorHandle(source.id, source.creatorHandle, userSource.userId);
 
-/** Give one user access to a canonical source without duplicating its content. */
+/** Give one user access to an indexed source without duplicating its content. */
 export async function attachSourceToUser(
   userId: string,
   sourceId: string,
@@ -51,7 +52,31 @@ export async function listOwnedSources(userId: string) {
     .orderBy(desc(source.createdAt));
 }
 
-/** Remove only this user's membership; canonical content and other memberships remain. */
+/** Count distinct private library videos, while skipping every accessible copy at selection. */
+export async function libraryVideoCapacity(userId: string) {
+  const rows = await db.selectDistinct({ videoId: source.externalId, shared: sharedSource })
+    .from(source)
+    .leftJoin(userSource, and(eq(source.id, userSource.sourceId), eq(userSource.userId, userId)))
+    .where(and(eq(source.kind, "youtube_video"), or(
+      eq(userSource.userId, userId), eq(source.userId, userId), sharedSource,
+    )));
+  const used = new Set(rows.filter((row) => !row.shared).map((row) => row.videoId)).size;
+  const limit = env.LIBRARY_VIDEO_LIMIT;
+  return { limit, used, remaining: Math.max(0, limit - used), skipIds: [...new Set(rows.map((row) => row.videoId))] };
+}
+
+/** Reuse accessible content or a removed private upload without a provider lookup. */
+export async function reusableLibraryVideo(userId: string, videoId: string, browser: boolean) {
+  const [row] = await db.select({ id: source.id, title: source.title }).from(source)
+    .leftJoin(userSource, and(eq(source.id, userSource.sourceId), eq(userSource.userId, userId)))
+    .where(and(eq(source.kind, "youtube_video"), eq(source.externalId, videoId), or(
+      eq(userSource.userId, userId), eq(source.userId, userId), sharedSource,
+      ...(browser ? [eq(source.uploaderId, userId)] : []),
+    ))).limit(1);
+  return row;
+}
+
+/** Remove only this user's membership; source content and other memberships remain. */
 export async function removeOwnedSource(
   userId: string,
   sourceId: string,

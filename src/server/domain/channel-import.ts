@@ -38,7 +38,9 @@ export function summarizeImport(
 export function canRetryImport(
   status: ImportJobStatus,
   failedItems: number,
+  inputMode: ChannelImport["inputMode"] = "server",
 ): boolean {
+  if (inputMode === "browser") return failedItems > 0;
   return (
     status === "queued" ||
     status === "failed" ||

@@ -13,7 +13,12 @@ import {
   importErrorMessage,
   summarizeImport,
 } from "~/server/domain/channel-import";
-import { runChannelImport } from "~/workflows/channel-import";
+import { TRPCError } from "@trpc/server";
+import type { z } from "zod";
+import { browserStartSchema, type BrowserCapture } from "~/lib/browser-import";
+import { libraryVideoCapacity } from "~/server/domain/source-library";
+import { consumeDailyQuota } from "~/server/usage-quota";
+import { completeImport, runBrowserItem, runChannelImport } from "~/workflows/channel-import";
 
 const restartableJobStatuses: Array<"queued" | "completed" | "failed"> = [
   "queued",
@@ -67,6 +72,7 @@ export async function listChannelImports(userId: string) {
 
   const itemRows = await db
     .select({
+      id: channelImportItem.id,
       jobId: channelImportItem.jobId,
       status: channelImportItem.status,
     })
@@ -87,6 +93,7 @@ export async function listChannelImports(userId: string) {
   return jobs.map((job) => ({
     id: job.id,
     scope: job.scope,
+    inputMode: job.inputMode,
     status: job.status,
     creatorHandle: job.creatorHandle,
     error: job.error,
@@ -94,6 +101,7 @@ export async function listChannelImports(userId: string) {
     startedAt: job.startedAt,
     finishedAt: job.finishedAt,
     summary: summarizeImport(itemsByJob.get(job.id) ?? []),
+    queuedItemIds: (itemsByJob.get(job.id) ?? []).filter((item) => item.status === "queued").map((item) => item.id),
   }));
 }
 
@@ -102,6 +110,9 @@ export async function launchChannelImport(
   jobId: string,
   userId: string,
 ): Promise<void> {
+  const job = await db.query.channelImport.findFirst({ where: and(eq(channelImport.id, jobId), eq(channelImport.userId, userId)) });
+  if (!job) throw new ImportNotFoundError();
+  if (job.inputMode === "browser") throw new ImportNotRetryableError();
   let run: Awaited<ReturnType<typeof start>>;
   try {
     run = await start(runChannelImport, [jobId]);
@@ -170,6 +181,7 @@ export async function getChannelImport(userId: string, jobId: string) {
   return {
     id: job.id,
     scope: job.scope,
+    inputMode: job.inputMode,
     status: job.status,
     error: job.error,
     createdAt: job.createdAt,
@@ -206,19 +218,19 @@ export async function retryFailedChannelImport(userId: string, jobId: string) {
       eq(channelImportItem.status, "failed"),
     ),
   });
-  if (!canRetryImport(job.status, failedItem ? 1 : 0)) {
+  if (!canRetryImport(job.status, failedItem ? 1 : 0, job.inputMode)) {
     throw new ImportNotRetryableError();
   }
 
   const claimed = await db.transaction(async (tx) => {
     const [row] = await tx
       .update(channelImport)
-      .set({ status: "queued", error: null, finishedAt: null })
+      .set({ status: job.inputMode === "browser" ? "processing" : "queued", error: null, finishedAt: null })
       .where(
         and(
           eq(channelImport.id, jobId),
           eq(channelImport.userId, userId),
-          inArray(channelImport.status, restartableJobStatuses),
+          inArray(channelImport.status, job.inputMode === "browser" ? [...restartableJobStatuses, "processing"] : restartableJobStatuses),
         ),
       )
       .returning({ id: channelImport.id });
@@ -239,7 +251,60 @@ export async function retryFailedChannelImport(userId: string, jobId: string) {
 
   if (!claimed) throw new ImportNotRetryableError();
 
-  await launchChannelImport(jobId, userId);
+  if (job.inputMode !== "browser") await launchChannelImport(jobId, userId);
 
   return { jobId };
+}
+
+/** Validate admission before spending one batch allowance; save the fixed list before capture. */
+export async function startBrowserImport(userId: string, input: z.infer<typeof browserStartSchema>) {
+  const capacity = await libraryVideoCapacity(userId);
+  const ids = [...new Set(input.videoIds)].filter((id) => !capacity.skipIds.includes(id));
+  if (ids.length === 0) throw new TRPCError({ code: "CONFLICT", message: "These videos are already in your library" });
+  if (ids.length > capacity.remaining) throw new TRPCError({ code: "FORBIDDEN", message: "Library video limit reached. Remove a video or see README #run-locally to raise the limit." });
+  if (!(await consumeDailyQuota(userId, "import"))) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Daily import limit reached" });
+  const job = await db.transaction(async (tx) => {
+    const [saved] = await tx.insert(channelImport).values({
+      userId, scope: input.scope, inputMode: "browser", status: "processing",
+      creatorHandle: input.creator.handle?.slice(1), startedAt: new Date(),
+    }).returning({ id: channelImport.id });
+    if (!saved) throw new Error("Failed to create the browser import");
+    await tx.insert(channelImportItem).values(ids.map((externalId, position) => ({ jobId: saved.id, externalId, position })));
+    return saved;
+  });
+  after(() => captureEvent(userId, { event: "import_started", properties: { import_id: job.id, run_id: `browser:${job.id}` } }));
+  return { jobId: job.id };
+}
+
+async function ownedBrowserItem(userId: string, jobId: string, itemId: string) {
+  const job = await db.query.channelImport.findFirst({ where: and(eq(channelImport.id, jobId), eq(channelImport.userId, userId)) });
+  if (!job) throw new TRPCError({ code: "NOT_FOUND" });
+  if (job.inputMode !== "browser") throw new TRPCError({ code: "CONFLICT" });
+  const item = await db.query.channelImportItem.findFirst({ where: and(eq(channelImportItem.id, itemId), eq(channelImportItem.jobId, jobId)) });
+  if (!item) throw new TRPCError({ code: "NOT_FOUND" });
+  return item;
+}
+
+/** ACK only after Workflow durably accepts the capture; a failed enqueue stays resumable. */
+export async function uploadBrowserCapture(userId: string, jobId: string, itemId: string, capture: BrowserCapture) {
+  const item = await ownedBrowserItem(userId, jobId, itemId);
+  if (item.externalId !== capture.videoId) throw new TRPCError({ code: "BAD_REQUEST", message: "Capture does not match the selected video" });
+  if (item.status !== "queued") return { status: item.status };
+  const run = await start(runBrowserItem, [jobId, itemId, capture]);
+  try {
+    await db.update(channelImport).set({ workflowRunId: run.runId }).where(eq(channelImport.id, jobId));
+  } catch (error) {
+    console.error(`[browser-import] accepted ${run.runId} for ${jobId}; diagnostic write failed`, error);
+  }
+  return { status: "queued" as const };
+}
+
+/** A browser failure can settle only an owned row still waiting for capture. */
+export async function reportBrowserCaptureFailure(userId: string, jobId: string, itemId: string, error: string) {
+  await ownedBrowserItem(userId, jobId, itemId);
+  await db.update(channelImportItem).set({ status: "failed", error }).where(and(
+    eq(channelImportItem.id, itemId), eq(channelImportItem.jobId, jobId), eq(channelImportItem.status, "queued"),
+  ));
+  await completeImport(jobId);
+  return { reported: true };
 }

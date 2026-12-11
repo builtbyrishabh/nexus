@@ -34,6 +34,9 @@ export function isActiveImport(status: ImportOverview["status"]): boolean {
 }
 
 export function importStatusLabel(job: ImportOverview): string {
+  if (job.inputMode === "browser" && job.status === "processing") {
+    return job.summary.processing > 0 ? "Indexing" : "Waiting for Chrome";
+  }
   if (job.status === "completed" && job.summary.failed > 0) {
     return "Completed with failures";
   }
@@ -44,4 +47,16 @@ export function importStatusLabel(job: ImportOverview): string {
     completed: "Completed",
     failed: "Failed",
   }[job.status];
+}
+
+/** Acquisition failures stay distinct from server indexing failures. */
+export function importItemError(error: string | null): string {
+  switch (error) {
+    case "missing-captions": return "No captions available for this video.";
+    case "blocked": return "YouTube blocked caption access. Try capturing again in Chrome.";
+    case "timeout": return "Caption capture timed out. Try capturing again.";
+    case "unsupported": return "This YouTube page is unsupported. Update the Nexus extension and retry.";
+    case "parse": return "Captions could not be read. Update the Nexus extension and retry.";
+    default: return error ?? "This video could not be indexed. Retry failed videos to capture it again.";
+  }
 }

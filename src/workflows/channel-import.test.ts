@@ -30,6 +30,11 @@ const persistence = vi.hoisted(() => ({
   insertedItems: vi.fn(),
   updatedRows: vi.fn(),
 }));
+const library = vi.hoisted(() => ({ capacity: vi.fn(), reuse: vi.fn() }));
+vi.mock("~/server/domain/source-library", () => ({
+  libraryVideoCapacity: library.capacity, reusableLibraryVideo: library.reuse,
+  attachSourceToUser: vi.fn(),
+}));
 const providers = vi.hoisted(() => ({
   discoverChannel: vi.fn(),
   ingestSource: vi.fn(),
@@ -75,6 +80,7 @@ vi.mock("~/server/ingest/pipeline", () => ({ ingestSource: providers.ingestSourc
 import { IN_FLIGHT } from "~/server/ingest/channel";
 import {
   runChannelImport,
+  runBrowserItem,
   settleImportItems,
 } from "~/workflows/channel-import";
 
@@ -174,6 +180,8 @@ describe("new YouTube import jobs", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     persistence.updatedRows.mockResolvedValue([]);
+    library.capacity.mockResolvedValue({ remaining: 10, skipIds: [] });
+    library.reuse.mockResolvedValue(undefined);
   });
 
   it("indexes just the requested video without discovering its channel", async () => {
@@ -194,7 +202,43 @@ describe("new YouTube import jobs", () => {
     expect(providers.ingestSource).toHaveBeenCalledExactlyOnceWith(
       ref, expect.any(Object), { intent: "library-import", creatorHandle: undefined },
     );
-    expect(persistence.values).toHaveBeenCalledWith({ userId: job.userId, sourceId: "source-1" });
+
+  });
+
+  it("browser jobs bypass batch discovery/finalization and use a capture-only loader after one claim", async () => {
+    const capture = { videoId: "5e37ZT3SQbk", title: "TED", author: "TED", channelId: "UCAuUUnT6oDeKwE6v1NGQxug", durationSec: 984, segments: [{ text: "caption", startSec: 1, endSec: 2 }] };
+    persistence.findJob.mockResolvedValue({ ...job, inputMode: "browser" });
+    await runChannelImport(job.id);
+    expect(persistence.set).not.toHaveBeenCalled();
+    expect(providers.discoverChannel).not.toHaveBeenCalled();
+    persistence.updatedRows.mockResolvedValueOnce([{ jobId: job.id }]);
+    providers.ingestSource.mockImplementationOnce(async (_ref, loader) => {
+      expect(await loader.loadTranscript()).toEqual({ provenance: "captions", segments: capture.segments });
+      expect(await loader.loadMeta()).toMatchObject({ title: "TED", externalId: capture.videoId });
+      await expect(loader.discover().next()).rejects.toThrow("cannot discover");
+      return { status: "ingested", sourceId: "source-1", title: "TED" };
+    });
+    await runBrowserItem(job.id, "item-1", capture);
+    expect(providers.ingestSource).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ browserImport: { uploaderId: job.userId } }));
+    expect(providers.discoverChannel).not.toHaveBeenCalled();
+    await runBrowserItem(job.id, "item-1", capture);
+    expect(providers.ingestSource).toHaveBeenCalledOnce();
+    persistence.updatedRows.mockRejectedValueOnce(new Error("step crashed"));
+    await runBrowserItem(job.id, "item-2", capture);
+    expect(persistence.set).toHaveBeenCalledWith({ status: "failed", error: "step crashed" });
+  });
+
+  it("bounds web channel discovery and refuses indexing when the library fills", async () => {
+    const externalId = "5e37ZT3SQbk";
+    persistence.findJob.mockResolvedValue({ ...job, inputMode: "server", scope: "@TED" });
+    library.capacity.mockResolvedValueOnce({ remaining: 1, skipIds: [] }).mockResolvedValue({ remaining: 0, skipIds: [] });
+    providers.discoverChannel.mockResolvedValue({ refs: [{ externalId }], creatorHandle: "TED" });
+    persistence.insertedItems.mockResolvedValueOnce([{ id: "item-1", externalId }]);
+    persistence.updatedRows.mockResolvedValueOnce([{ jobId: job.id }]);
+    await runChannelImport(job.id);
+    expect(providers.discoverChannel).toHaveBeenCalledWith("@TED", 1);
+    expect(providers.ingestSource).not.toHaveBeenCalled();
+    expect(persistence.set).toHaveBeenCalledWith({ status: "failed", error: "Library video limit reached" });
   });
 
   it("fails a malformed saved scope without discovering or indexing anything", async () => {

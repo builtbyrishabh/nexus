@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => {
     query: {
       channelImport: {
         findMany: vi.fn(),
+        findFirst: vi.fn(),
       },
     },
     select: vi.fn(() => itemsQuery),
@@ -63,6 +64,7 @@ describe("channel import launch", () => {
     vi.clearAllMocks();
     mocks.updates.length = 0;
     mocks.setRejectRunIdWrite(false);
+    mocks.db.query.channelImport.findFirst.mockResolvedValue({ id: "job-1", userId: "user-1", inputMode: "server" });
     mocks.itemsQuery.from.mockReturnValue(mocks.itemsQuery);
   });
 
@@ -97,6 +99,7 @@ describe("channel import launch", () => {
         createdAt,
         startedAt: createdAt,
         finishedAt: null,
+        queuedItemIds: [],
         summary: {
           discovered: 2,
           queued: 0,
@@ -143,6 +146,13 @@ describe("channel import launch", () => {
       properties: { import_id: "job-1", run_id: "run-1" },
     });
     log.mockRestore();
+  });
+
+  it("refuses to launch a browser job as a server batch", async () => {
+    mocks.db.query.channelImport.findFirst.mockResolvedValue({ id: "job-1", inputMode: "browser" });
+    await expect(launchChannelImport("job-1", "user-1")).rejects.toThrow();
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(mocks.updates).toEqual([]);
   });
 
   it("marks the job failed when the workflow was not enqueued", async () => {

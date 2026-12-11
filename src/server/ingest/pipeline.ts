@@ -146,11 +146,17 @@ async function repairMetadata(
 export async function ingestSource(
   ref: SourceRef,
   loader: SourceLoader,
-  opts?: { creatorHandle?: string; intent?: "library-import" },
+  opts?: { creatorHandle?: string } & (
+    | { intent?: "library-import"; browserImport?: never }
+    | { intent: "library-import"; browserImport: { uploaderId: string } }
+  ),
 ): Promise<Exclude<IngestResult, { status: "failed" }>> {
   const identity = and(
     eq(sourceTable.kind, ref.kind),
     eq(sourceTable.externalId, ref.externalId),
+    opts?.browserImport
+      ? eq(sourceTable.uploaderId, opts.browserImport.uploaderId)
+      : isNull(sourceTable.uploaderId),
   );
   const existing = await db.query.source.findFirst({
     where: identity,
@@ -204,15 +210,16 @@ export async function ingestSource(
   const creatorTag = creatorHandle
     ? { creatorHandle }
     : {};
-  const identityColumns = [sourceTable.kind, sourceTable.externalId];
+  const identityColumns = [sourceTable.kind, sourceTable.externalId, sourceTable.uploaderId];
 
-  // A library import may reuse canonical content. Only intentional re-indexing can replace it.
+  // Library imports reuse their existing identity without replacing its content.
   return db.transaction(async (tx): Promise<Exclude<IngestResult, { status: "failed" }>> => {
     const insert = tx
       .insert(sourceTable)
       .values({
         kind: meta.kind,
         externalId: meta.externalId,
+        uploaderId: opts?.browserImport?.uploaderId ?? null,
         title: meta.title,
         url: meta.url,
         author: meta.author,

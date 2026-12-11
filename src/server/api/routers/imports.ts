@@ -1,6 +1,8 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
+import { browserStartSchema, captureUploadSchema, captureFailureSchema } from "~/lib/browser-import";
+import { parseYouTubeScope } from "~/lib/youtube-url";
 import { importJobIdSchema, youTubeScopeSchema } from "~/lib/youtube-import-input";
 import {
   createTRPCRouter,
@@ -9,11 +11,15 @@ import {
 } from "~/server/api/trpc";
 import {
   listOwnedSources,
+  libraryVideoCapacity,
   removeOwnedSource,
 } from "~/server/domain/source-library";
 import { canRetryImport } from "~/server/domain/channel-import";
 import {
   getChannelImport,
+  startBrowserImport,
+  uploadBrowserCapture,
+  reportBrowserCaptureFailure,
   ImportNotFoundError,
   ImportNotRetryableError,
   listChannelImports,
@@ -29,6 +35,10 @@ const importInput = z.object({ scope: youTubeScopeSchema });
  * catalog); anything that changes a library needs a signed-in user.
  */
 export const importsRouter = createTRPCRouter({
+  capacity: protectedProcedure.query(({ ctx }) => libraryVideoCapacity(ctx.userId)),
+  startBrowserImport: protectedProcedure.input(browserStartSchema).mutation(({ ctx, input }) => startBrowserImport(ctx.userId, input)),
+  uploadCapture: protectedProcedure.input(captureUploadSchema).mutation(({ ctx, input }) => uploadBrowserCapture(ctx.userId, input.jobId, input.itemId, input.capture)),
+  captureFailed: protectedProcedure.input(captureFailureSchema).mutation(({ ctx, input }) => reportBrowserCaptureFailure(ctx.userId, input.jobId, input.itemId, input.error)),
   list: viewerProcedure.query(({ ctx }) => listChannelImports(ctx.userId)),
 
   sources: viewerProcedure.query(({ ctx }) => listOwnedSources(ctx.userId)),
@@ -44,6 +54,9 @@ export const importsRouter = createTRPCRouter({
   start: protectedProcedure
     .input(importInput)
     .mutation(async ({ ctx, input }) => {
+      const capacity = await libraryVideoCapacity(ctx.userId);
+      const target = parseYouTubeScope(input.scope);
+      if (capacity.remaining === 0 && !(target?.kind === "video" && capacity.skipIds.includes(target.id))) throw new TRPCError({ code: "FORBIDDEN", message: "Library video limit reached. Remove a video or see README #run-locally." });
       if (!(await consumeDailyQuota(ctx.userId, "import"))) {
         throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Daily import limit reached" });
       }
@@ -63,8 +76,12 @@ export const importsRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       const job = await getChannelImport(ctx.userId, input.jobId);
       if (!job) throw new TRPCError({ code: "NOT_FOUND" });
-      if (!canRetryImport(job.status, job.summary.failed)) {
+      if (!canRetryImport(job.status, job.summary.failed, job.inputMode)) {
         throw new TRPCError({ code: "CONFLICT" });
+      }
+      const capacity = await libraryVideoCapacity(ctx.userId);
+      if (capacity.remaining === 0 && job.items.some((item) => item.status === "failed" && !capacity.skipIds.includes(item.videoId))) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Library video limit reached. Remove a video or see README #run-locally." });
       }
       if (!(await consumeDailyQuota(ctx.userId, "import"))) {
         throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Daily import limit reached" });

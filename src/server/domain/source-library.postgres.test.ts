@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import type { SourceLoader } from "~/server/domain/types";
 import { PUBLIC_CREATOR_HANDLE, privateSourceMetadata } from "~/server/domain/source-access";
 
 const { connectionString } = vi.hoisted(() => ({
@@ -11,26 +12,53 @@ vi.mock("~/server/db", async () => {
   const { drizzle } = await import("drizzle-orm/postgres-js");
   const { default: postgres } = await import("postgres");
   if (!connectionString) throw new Error("CHAT_TEST_DATABASE_URL is required");
-  return { db: drizzle(postgres(connectionString, { max: 1, onnotice: () => {} })) };
+  const schema = await import("~/server/db/schema");
+  return { db: drizzle(postgres(connectionString, { max: 1, onnotice: () => {} }), { schema }) };
 });
 
-// Only the columns the source-library queries touch; dropped when the connection ends.
+vi.mock("server-only", () => ({}));
+vi.mock("~/env", () => ({ env: { LIBRARY_VIDEO_LIMIT: 10 } }));
+vi.mock("next/server", () => ({ after: (task: () => unknown) => task() }));
+const providers = vi.hoisted(() => ({ start: vi.fn(), events: vi.fn(), contextualize: vi.fn(async (_doc: unknown, chunks: string[]) => chunks.map(() => "ctx")), embed: vi.fn(async (texts: string[]) => texts.map(() => [0])) }));
+vi.mock("workflow/api", () => ({ start: providers.start }));
+vi.mock("~/server/telemetry", () => ({ captureEvent: providers.events }));
+vi.mock("~/server/ingest/contextualize", () => ({ contextualizeChunks: providers.contextualize }));
+vi.mock("~/server/ingest/embed", () => ({ embedTexts: providers.embed }));
+
+// Disposable temp tables exercise actual identity, membership, quota and item-state SQL.
 const fixtureTables = `
   create temp table "Nexus_source" (
-    id uuid primary key, user_id text, title text not null, url text not null, author text,
+    id uuid primary key default gen_random_uuid(), user_id text, kind text not null default 'youtube_video',
+    external_id text not null default gen_random_uuid()::text, uploader_id text, content_hash text not null default '', title text not null, url text not null, author text,
     creator_handle text, published_at timestamptz, metadata jsonb default '{}',
-    created_at timestamptz not null default now(), updated_at timestamptz
+    created_at timestamptz not null default now(), updated_at timestamptz,
+    unique nulls not distinct (kind, external_id, uploader_id)
   );
   create temp table "Nexus_user_source" (
     user_id text not null, source_id uuid not null references "Nexus_source" on delete cascade,
     created_at timestamptz not null default now(), primary key (user_id, source_id)
   );
   create temp table "Nexus_channel_import" (
-    id uuid primary key, user_id text not null, creator_handle text, created_at timestamptz not null
+    id uuid primary key default gen_random_uuid(), user_id text not null, creator_handle text,
+    scope text not null default '@creator', input_mode text not null default 'server',
+    status text not null default 'queued', workflow_run_id text, error text,
+    started_at timestamptz, finished_at timestamptz, updated_at timestamptz, created_at timestamptz not null default now()
   );
   create temp table "Nexus_channel_import_item" (
-    job_id uuid not null references "Nexus_channel_import",
-    source_id uuid references "Nexus_source" on delete set null, status text not null
+    id uuid primary key default gen_random_uuid(), job_id uuid not null references "Nexus_channel_import",
+    external_id text not null default gen_random_uuid()::text, position integer not null default 0,
+    attempts integer not null default 0, title text, skip_reason text, error text,
+    source_id uuid references "Nexus_source" on delete set null, status text not null default 'queued',
+    created_at timestamptz not null default now(), updated_at timestamptz
+  );
+  create temp table "Nexus_chunk" (
+    id uuid primary key default gen_random_uuid(), source_id uuid not null references "Nexus_source" on delete cascade,
+    chunk_index integer not null, text text not null, context_text text not null, embedding text not null,
+    start_sec integer, end_sec integer, token_count integer, metadata jsonb default '{}', created_at timestamptz default now()
+  );
+  create temp table "Nexus_daily_usage" (
+    user_id text not null, day date not null, action text not null, count integer not null,
+    primary key (user_id, day, action)
   );
 `;
 
@@ -192,6 +220,9 @@ describe.skipIf(!connectionString)("source library in Postgres", () => {
 
       expect(await visibility("outsider")).toEqual({ shared: true });
       expect(await visibility("private-member")).toEqual({ shared: true, private: false });
+      const capacity = await library.libraryVideoCapacity("private-member");
+      expect(capacity).toMatchObject({ used: 1, remaining: 9 });
+      expect(capacity.skipIds).toHaveLength(2);
       expect(await library.loadSourceLibrary("outsider")).toEqual({
         hasSources: true,
         allowedCreators: [{ handle: PUBLIC_CREATOR_HANDLE, displayName: "Public Creator" }],
@@ -200,4 +231,77 @@ describe.skipIf(!connectionString)("source library in Postgres", () => {
       await sql`delete from "Nexus_source" where id in ${sql([shared, privateCopy])}`;
     }
   });
+  it("canonical upserts and immutable private uploader identities coexist for the same video", async () => {
+    const { ingestSource } = await import("~/server/ingest/pipeline");
+    const ref = { kind: "youtube_video" as const, externalId: "5e37ZT3SQbk" };
+    let text = "Canonical first";
+    const loader: SourceLoader = {
+      async *discover() { yield ref; },
+      async loadMeta() { return { ...ref, title: text, author: "TED", url: `https://www.youtube.com/watch?v=${ref.externalId}` }; },
+      async loadTranscript() { return { provenance: "captions", segments: [{ text, startSec: 1, endSec: 2 }] }; },
+    };
+    const canonical = await ingestSource(ref, loader);
+    text = "Canonical updated";
+    expect((await ingestSource(ref, loader)).sourceId).toBe(canonical.sourceId);
+    text = "Uploader A private";
+    const a = await ingestSource(ref, loader, { intent: "library-import", browserImport: { uploaderId: "uploader-a" } });
+    text = "Uploader B private";
+    const b = await ingestSource(ref, loader, { intent: "library-import", browserImport: { uploaderId: "uploader-b" } });
+    text = "Must never replace A";
+    const repeated = await ingestSource(ref, loader, { intent: "library-import", browserImport: { uploaderId: "uploader-a" } });
+    expect(repeated).toMatchObject({ sourceId: a.sourceId, status: "skipped" });
+    expect(new Set([canonical.sourceId, a.sourceId, b.sourceId]).size).toBe(3);
+    expect(await sql`select uploader_id, title from "Nexus_source" where external_id = ${ref.externalId} order by uploader_id nulls first`).toEqual([
+      { uploader_id: null, title: "Canonical updated" }, { uploader_id: "uploader-a", title: "Uploader A private" }, { uploader_id: "uploader-b", title: "Uploader B private" },
+    ]);
+    expect(await sql`select s.uploader_id, c.text from "Nexus_source" s join "Nexus_chunk" c on c.source_id = s.id where s.external_id = ${ref.externalId} order by s.uploader_id nulls first`).toEqual([
+      { uploader_id: null, text: "Canonical updated" }, { uploader_id: "uploader-a", text: "Uploader A private" }, { uploader_id: "uploader-b", text: "Uploader B private" },
+    ]);
+    await library.attachSourceToUser("uploader-a", a.sourceId);
+    expect(await library.libraryVideoCapacity("uploader-a")).toMatchObject({ used: 1, remaining: 9, skipIds: [ref.externalId] });
+    await library.removeOwnedSource("uploader-a", a.sourceId);
+    expect(await library.libraryVideoCapacity("uploader-a")).toMatchObject({ used: 0, remaining: 10, skipIds: [] });
+    expect((await sql`select uploader_id from "Nexus_source" where id = ${a.sourceId}`)[0]?.uploader_id).toBe("uploader-a");
+  });
+
+  it("enforces the browser count bound before quota and durably launches only selected owned queued items", async () => {
+    const service = await import("~/server/imports/channel-import");
+    const { runBrowserItem, completeImport } = await import("~/workflows/channel-import");
+    const creator = { channelId: "UCAuUUnT6oDeKwE6v1NGQxug", author: "TED", handle: "@TED" };
+    const videoIds = ["5e37ZT3SQbk", "fAo8NndhFTU", "oVWem9yjsLY", "oTupgrHS4GU", "K3XG7ndEq74", "qzcpdqdxeKo", "Wv9wTfGidXQ", "Gswo90kocHU", "SzNTvqvxswM", "UF8uR6Z6KLc", "qsXxckCbci0"];
+    await expect(service.startBrowserImport("browser-owner", { scope: "@TED", creator, videoIds })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await sql`select * from "Nexus_daily_usage" where user_id = 'browser-owner'`).toHaveLength(0);
+    const { jobId } = await service.startBrowserImport("browser-owner", { scope: "@TED", creator, videoIds: videoIds.slice(0, 2) });
+    const job = await service.getChannelImport("browser-owner", jobId);
+    if (!job) throw new Error("Job missing");
+    const item = job.items[0]!;
+    const capture = { ...creator, videoId: item.videoId, title: "A browser capture", durationSec: 984, segments: [{ text: "Captions", startSec: 3.96, endSec: 8.52 }] };
+    providers.start.mockResolvedValue({ runId: "browser-run" });
+    await expect(service.uploadBrowserCapture("other", jobId, item.id, capture)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(service.uploadBrowserCapture("browser-owner", jobId, item.id, { ...capture, videoId: "UF8uR6Z6KLc" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    providers.start.mockRejectedValueOnce(new Error("enqueue unavailable"));
+    await expect(service.uploadBrowserCapture("browser-owner", jobId, item.id, capture)).rejects.toThrow("enqueue unavailable");
+    expect((await service.getChannelImport("browser-owner", jobId))?.items[0]?.status).toBe("queued");
+    await service.uploadBrowserCapture("browser-owner", jobId, item.id, capture);
+    expect(providers.start).toHaveBeenLastCalledWith(runBrowserItem, [jobId, item.id, capture]);
+    await sql`update "Nexus_channel_import_item" set status = 'processing' where id = ${item.id}`;
+    expect(await service.uploadBrowserCapture("browser-owner", jobId, item.id, capture)).toEqual({ status: "processing" });
+    await service.reportBrowserCaptureFailure("browser-owner", jobId, item.id, "blocked");
+    expect((await service.getChannelImport("browser-owner", jobId))?.items[0]?.status).toBe("processing");
+    expect(providers.start).toHaveBeenCalledTimes(2);
+    await sql`update "Nexus_channel_import_item" set status = 'queued' where id = ${item.id}`;
+    await completeImport(jobId);
+    expect((await service.getChannelImport("browser-owner", jobId))?.status).toBe("processing");
+    await service.reportBrowserCaptureFailure("browser-owner", jobId, item.id, "missing-captions");
+    await service.retryFailedChannelImport("browser-owner", jobId);
+    expect(providers.start).toHaveBeenCalledTimes(2);
+    expect((await sql`select count from "Nexus_daily_usage" where user_id = 'browser-owner'`)[0]?.count).toBe(1);
+    for (const row of job.items) await service.reportBrowserCaptureFailure("browser-owner", jobId, row.id, "blocked");
+    expect((await service.getChannelImport("browser-owner", jobId))?.status).toBe("completed");
+    const events = providers.events.mock.calls.filter(([, event]) => event.event === "import_finished" && event.properties.import_id === jobId);
+    await completeImport(jobId);
+    expect(providers.events.mock.calls.filter(([, event]) => event.event === "import_finished" && event.properties.import_id === jobId)).toHaveLength(events.length);
+    expect(events).toHaveLength(1);
+  });
+
 });

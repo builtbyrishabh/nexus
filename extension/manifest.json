@@ -1,9 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Nexus YouTube Import",
-  "description": "Open the current YouTube video or channel in Nexus Sources.",
-  "version": "1.0.0",
-  "permissions": ["activeTab"],
+  "description": "Capture timed YouTube captions in Chrome and import them into your private Nexus library.",
+  "version": "1.1.0",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
   "action": {
     "default_title": "Open in Nexus",
     "default_icon": "icon.png"
@@ -12,5 +15,10 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "icons": { "128": "icon.png" }
+  "icons": {
+    "128": "icon.png"
+  },
+  "host_permissions": [
+    "https://www.youtube.com/*"
+  ]
 }

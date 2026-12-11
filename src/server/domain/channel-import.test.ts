@@ -42,6 +42,9 @@ describe("channel import summary", () => {
 describe("channel import retry transition", () => {
   it("relaunches interrupted submissions and retries terminal failures", () => {
     expect(canRetryImport("queued", 0)).toBe(true);
+    expect(canRetryImport("queued", 0, "browser")).toBe(false);
+    expect(canRetryImport("processing", 1, "browser")).toBe(true);
+    expect(canRetryImport("completed", 0, "browser")).toBe(false);
     expect(canRetryImport("discovering", 1)).toBe(false);
     expect(canRetryImport("processing", 1)).toBe(false);
     expect(canRetryImport("completed", 0)).toBe(false);

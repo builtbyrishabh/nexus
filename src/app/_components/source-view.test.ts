@@ -13,6 +13,8 @@ function job(
 ): ImportOverview {
   return {
     id: "00000000-0000-4000-8000-000000000033",
+    inputMode: "server",
+    queuedItemIds: [],
     scope: "UC123",
     creatorHandle: "creator",
     status,
