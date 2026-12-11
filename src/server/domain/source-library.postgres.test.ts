@@ -1,4 +1,6 @@
-import { expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { PUBLIC_CREATOR_HANDLE, privateSourceMetadata } from "~/server/domain/source-access";
 
 const { connectionString } = vi.hoisted(() => ({
   connectionString: process.env.CHAT_TEST_DATABASE_URL,
@@ -75,21 +77,19 @@ const imports: ImportFixture[] = [
   { id: 113, source: "removed", handle: "history", day: 1, status: "ingested" },
 ];
 
-it.skipIf(!connectionString)("attributes each library source to the member's latest successful import", async () => {
-  if (!connectionString) throw new Error("CHAT_TEST_DATABASE_URL is required");
-  if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(connectionString).hostname)) {
-    throw new Error("Source library tests require a local test database");
-  }
-  const { db } = await import("~/server/db");
-  const sql = db.$client;
-  const library = await import("~/server/domain/source-library");
+const otherMember = "other";
 
-  async function attributions() {
-    const rows = await library.listOwnedSources(member);
-    return Object.fromEntries(rows.map((row) => [sourceKeys.get(row.id), row.creatorHandle]));
-  }
+describe.skipIf(!connectionString)("source library in Postgres", () => {
+  let sql: (typeof import("~/server/db"))["db"]["$client"];
+  let library: typeof import("~/server/domain/source-library");
 
-  try {
+  beforeAll(async () => {
+    if (!connectionString) throw new Error("CHAT_TEST_DATABASE_URL is required");
+    if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(connectionString).hostname)) {
+      throw new Error("Source library tests require a local test database");
+    }
+    sql = (await import("~/server/db")).db.$client;
+    library = await import("~/server/domain/source-library");
     await sql.unsafe(fixtureTables);
     await sql`insert into "Nexus_source" ${sql(
       Object.entries(sourceIds).map(([key, id]) => ({
@@ -116,7 +116,18 @@ it.skipIf(!connectionString)("attributes each library source to the member's lat
     await sql`insert into "Nexus_channel_import_item" ${sql(
       imports.map((job) => ({ job_id: uuid(job.id), source_id: sourceIds[job.source], status: job.status })),
     )}`;
+  });
 
+  afterAll(async () => {
+    await sql.end();
+  });
+
+  async function attributions() {
+    const rows = await library.listOwnedSources(member);
+    return Object.fromEntries(rows.map((row) => [sourceKeys.get(row.id), row.creatorHandle]));
+  }
+
+  it("attributes each library source to the member's latest successful import", async () => {
     expect(await attributions()).toEqual({
       noMatch: null,
       single: "single",
@@ -131,13 +142,62 @@ it.skipIf(!connectionString)("attributes each library source to the member's lat
     expect((await library.loadSourceLibrary(member)).allowedCreators.map((c) => c.handle)).toEqual([
       "canonical", "history", "mine", "newer", "own", "single", "succeeded", "tie-high",
     ]);
+  });
 
-    // Removing the membership hides the source but keeps its import history for a later re-add.
+  it("removes one membership and keeps history, other members, and the user's other sources", async () => {
+    await library.attachSourceToUser(otherMember, sourceIds.removed);
+    const memberships = async () =>
+      (await sql<{ user_id: string; source_id: string }[]>`
+        select user_id, source_id from "Nexus_user_source" order by user_id, source_id
+      `).map((row) => `${row.user_id}:${sourceKeys.get(row.source_id)}`);
+    const before = await memberships();
+
     await expect(library.removeOwnedSource(member, sourceIds.removed)).resolves.toBe(true);
+    expect(await memberships()).toEqual(before.filter((row) => row !== `${member}:removed`));
     expect(await attributions()).not.toHaveProperty("removed");
+
+    // Re-adding restores the attribution from the kept import history.
     await library.attachSourceToUser(member, sourceIds.removed);
     expect((await attributions()).removed).toBe("history");
-  } finally {
-    await sql.end();
-  }
+  });
+
+  it("loads empty and single-source libraries", async () => {
+    const soloSource = uuid(20);
+    await sql`insert into "Nexus_source" ${sql({
+      id: soloSource, title: "solo", url: "https://youtu.be/solo", author: "Solo Creator", creator_handle: "solo",
+    })}`;
+    try {
+      await library.attachSourceToUser("solo-member", soloSource);
+      expect(await library.loadSourceLibrary("empty-member")).toEqual({ hasSources: false, allowedCreators: [] });
+      expect(await library.loadSourceLibrary("solo-member")).toEqual({
+        hasSources: true,
+        allowedCreators: [{ handle: "solo", displayName: "Solo Creator" }],
+      });
+    } finally {
+      await sql`delete from "Nexus_source" where id = ${soloSource}`;
+    }
+  });
+
+  it("shares the public creator's catalog but keeps its private imports to members", async () => {
+    const shared = uuid(30);
+    const privateCopy = uuid(31);
+    await sql`insert into "Nexus_source" ${sql([
+      { id: shared, title: "shared", url: "https://youtu.be/shared", author: "Public Creator", creator_handle: PUBLIC_CREATOR_HANDLE, metadata: "{}" },
+      { id: privateCopy, title: "private", url: "https://youtu.be/private", author: "Public Creator", creator_handle: PUBLIC_CREATOR_HANDLE, metadata: JSON.stringify(privateSourceMetadata) },
+    ])}`;
+    try {
+      await library.attachSourceToUser("private-member", privateCopy);
+      const visibility = async (userId: string) =>
+        Object.fromEntries((await library.listOwnedSources(userId)).map((row) => [row.title, row.isPublic]));
+
+      expect(await visibility("outsider")).toEqual({ shared: true });
+      expect(await visibility("private-member")).toEqual({ shared: true, private: false });
+      expect(await library.loadSourceLibrary("outsider")).toEqual({
+        hasSources: true,
+        allowedCreators: [{ handle: PUBLIC_CREATOR_HANDLE, displayName: "Public Creator" }],
+      });
+    } finally {
+      await sql`delete from "Nexus_source" where id in ${sql([shared, privateCopy])}`;
+    }
+  });
 });

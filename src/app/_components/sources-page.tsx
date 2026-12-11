@@ -33,6 +33,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Progress } from "~/components/ui/progress";
 import {
+  ALREADY_INDEXED_LABEL,
   importStatusLabel,
   isActiveImport,
 } from "~/app/_components/source-view";
@@ -59,6 +60,8 @@ export function SourcesPage() {
   const { isSignedIn } = useAuth();
   const [scope, setScope] = useState("");
   const [sourceError, setSourceError] = useState<string | null>(null);
+  // Set when the user leaves a Chrome handoff, so the manual field mounts focused.
+  const [focusManualField, setFocusManualField] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [activeCreator, setActiveCreator] = useState("all");
   const [{ import: linkedInput, job: selectedJobId }, setImportQuery] =
@@ -128,6 +131,14 @@ export function SourcesPage() {
     if (importFinished) void utils.imports.sources.invalidate();
   }, [jobs.data, utils.imports.sources]);
 
+  /** Drop only the Chrome handoff target; any selected job stays open. */
+  function discardHandoff() {
+    setSourceError(null);
+    startImport.reset();
+    setFocusManualField(true);
+    void setImportQuery({ import: null });
+  }
+
   function submitScope() {
     const parsed = youTubeScopeSchema.safeParse(scope);
     if (!parsed.success) {
@@ -190,15 +201,19 @@ export function SourcesPage() {
             </div>
           </div>
 
+          {handoff && (
+            <ChromeImport
+              url={handoff}
+              returnUrl={returnUrl}
+              pending={startImport.isPending}
+              onImport={() => startImport.mutate({ scope: handoff })}
+              onUseAnotherSource={discardHandoff}
+            />
+          )}
+
           {/* Imports need an account; guests browse the shared catalog below. */}
           <Show when="signed-in">
-            {handoff ? (
-              <ChromeImport
-                url={handoff}
-                pending={startImport.isPending}
-                onImport={() => startImport.mutate({ scope: handoff })}
-              />
-            ) : (
+            {!handoff && (
               <form
                 className="flex flex-col gap-2 sm:flex-row"
                 onSubmit={(event) => {
@@ -215,6 +230,7 @@ export function SourcesPage() {
                   }}
                   name="scope"
                   autoComplete="off"
+                  autoFocus={focusManualField}
                   placeholder="https://youtube.com/@creator"
                   aria-label="YouTube channel, handle, or video"
                   aria-invalid={sourceError !== null}
@@ -245,7 +261,7 @@ export function SourcesPage() {
             )}
           </Show>
           <Show when="signed-out">
-            <ImportSignIn returnUrl={returnUrl} />
+            {!handoff && <ImportSignIn returnUrl={returnUrl} />}
           </Show>
         </section>
 
@@ -430,7 +446,8 @@ export function SourcesPage() {
                       </div>
                       <Progress value={progress} className="mt-3" />
                       <p className="mt-2 text-xs text-muted-foreground">
-                        {job.summary.ingested} indexed · {job.summary.processing} processing ·{" "}
+                        {job.summary.ingested} indexed · {job.summary.skipped}{" "}
+                        {ALREADY_INDEXED_LABEL} · {job.summary.processing} processing ·{" "}
                         {job.summary.failed} failed
                       </p>
                     </button>
@@ -481,8 +498,8 @@ export function SourcesPage() {
               {Object.entries(selectedJob.data.summary).map(([label, value]) => (
                 <div key={label} className="rounded-xl bg-muted/60 p-3">
                   <p className="text-xl font-semibold tabular-nums">{value}</p>
-                  <p className="mt-1 text-xs capitalize text-muted-foreground">
-                    {label}
+                  <p className="mt-1 text-xs text-muted-foreground first-letter:uppercase">
+                    {label === "skipped" ? ALREADY_INDEXED_LABEL : label}
                   </p>
                 </div>
               ))}
@@ -542,14 +559,19 @@ function ImportSignIn({ returnUrl }: { returnUrl: string }) {
   );
 }
 
+/** Confirms the source the Chrome extension opened, or asks a guest to sign in first. */
 function ChromeImport({
   url,
+  returnUrl,
   pending,
   onImport,
+  onUseAnotherSource,
 }: {
   url: string;
+  returnUrl: string;
   pending: boolean;
   onImport: () => void;
+  onUseAnotherSource: () => void;
 }) {
   const { user } = useUser();
   const account = user?.primaryEmailAddress?.emailAddress ?? user?.fullName;
@@ -569,14 +591,35 @@ function ChromeImport({
         >
           {url}
         </a>
-        {account && (
-          <p className="break-words text-sm text-muted-foreground">Importing into {account}</p>
-        )}
+        <Show when="signed-in">
+          {account && (
+            <p className="break-words text-sm text-muted-foreground">Importing into {account}</p>
+          )}
+        </Show>
+        <Show when="signed-out">
+          <p className="text-sm text-muted-foreground">Sign in, then confirm the import here.</p>
+        </Show>
       </div>
-      <Button type="button" className="shrink-0" onClick={onImport} disabled={pending}>
-        {pending && <Loader2 className="motion-safe:animate-spin" aria-hidden />}
-        {pending ? "Starting import…" : isVideo ? "Import video" : "Import latest videos"}
-      </Button>
+      <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
+        <Show when="signed-in">
+          <Button type="button" className="h-10" onClick={onImport} disabled={pending}>
+            {pending && <Loader2 className="motion-safe:animate-spin" aria-hidden />}
+            {pending ? "Starting import…" : isVideo ? "Import video" : "Import latest videos"}
+          </Button>
+        </Show>
+        <Show when="signed-out">
+          <ImportSignIn returnUrl={returnUrl} />
+        </Show>
+        <Button
+          type="button"
+          variant="outline"
+          className="h-10"
+          onClick={onUseAnotherSource}
+          disabled={pending}
+        >
+          Use another source
+        </Button>
+      </div>
     </div>
   );
 }
