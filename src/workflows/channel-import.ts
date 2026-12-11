@@ -17,7 +17,6 @@ import { attachSourceToUser } from "~/server/domain/source-library";
 import type { SourceRef } from "~/server/domain/types";
 import { IN_FLIGHT } from "~/server/ingest/channel";
 import { ingestSource } from "~/server/ingest/pipeline";
-import { discoverSupadataChannel } from "~/server/ingest/supadata";
 import {
   discoverYoutubeChannel,
   youtubeLoader,
@@ -113,9 +112,7 @@ async function prepareImport(jobId: string): Promise<ImportWorkItem[]> {
 
   const discovered = target.kind === "video"
     ? { refs: [{ externalId: target.id }], creatorHandle: null }
-    : env.SUPADATA_API_KEY
-      ? await discoverSupadataChannel(job.scope, CHANNEL_IMPORT_LIMIT, env.SUPADATA_API_KEY)
-      : await discoverYoutubeChannel(job.scope, CHANNEL_IMPORT_LIMIT);
+    : await discoverYoutubeChannel(job.scope, CHANNEL_IMPORT_LIMIT);
   if (discovered.refs.length === 0) {
     throw new FatalError("The channel has no discoverable videos");
   }

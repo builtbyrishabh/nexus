@@ -1,34 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { discoverSupadataChannel, fetchSupadataCaptions } from "~/server/ingest/supadata";
+import { fetchSupadataCaptions } from "~/server/ingest/supadata";
 
 afterEach(() => vi.unstubAllGlobals());
-
-it("fetches the channel's latest distinct regular uploads within the requested cap", async () => {
-  const channelId = "UC0123456789abcdefghijkl";
-  const fetchMock = vi.fn<(url: URL) => Promise<Response>>()
-    .mockResolvedValueOnce(Response.json({ id: channelId, name: "Creator", handle: "@Creator" }))
-    .mockResolvedValueOnce(Response.json({
-      videoIds: ["5e37ZT3SQbk", "5e37ZT3SQbk", "UF8uR6Z6KLc", "dQw4w9WgXcQ"],
-      shortIds: ["abcdefghijk"],
-    }));
-  vi.stubGlobal("fetch", fetchMock);
-
-  await expect(discoverSupadataChannel("@Creator", 2, "secret")).resolves.toEqual({
-    creatorHandle: "creator",
-    refs: [
-      { kind: "youtube_video", externalId: "5e37ZT3SQbk" },
-      { kind: "youtube_video", externalId: "UF8uR6Z6KLc" },
-    ],
-  });
-  expect(fetchMock.mock.calls[0]?.[0].searchParams.get("id")).toBe("https://www.youtube.com/@Creator");
-  const uploads = fetchMock.mock.calls[1]?.[0];
-  expect(uploads && Object.fromEntries(uploads.searchParams)).toEqual({
-    id: channelId,
-    type: "video",
-    limit: "2",
-  });
-});
 
 describe("Supadata native captions", () => {
   it("requests existing captions only and converts milliseconds to seconds", async () => {

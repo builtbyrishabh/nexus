@@ -112,8 +112,7 @@ library unless ownership is assigned separately. Use the Sources page for the no
 AssemblyAI transcription is an opt-in fallback for videos without captions. Set
 `TRANSCRIBE_FALLBACK=true` only when you intend to use it.
 
-For hosted imports, set `SUPADATA_API_KEY` on the server. Nexus discovers
-recent uploads through Supadata and requests existing
+For hosted imports, set `SUPADATA_API_KEY` on the server. Nexus requests existing
 timestamped captions with Supadata's `mode=native` (one API credit per video);
 it does not request Supadata AI transcription. When YouTube's free oEmbed lookup
 can't supply a video's title or author (it refuses videos with embedding disabled),

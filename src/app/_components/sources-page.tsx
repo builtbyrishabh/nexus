@@ -1,6 +1,6 @@
 "use client";
 
-import { Show, SignInButton, useAuth, useUser } from "@clerk/nextjs";
+import { Show, useAuth, useUser } from "@clerk/nextjs";
 import {
   AlertCircle,
   CheckCircle2,
@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
+import Link from "next/link";
 import { createParser, parseAsString, useQueryStates } from "nuqs";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -537,12 +538,12 @@ export function SourcesPage() {
  */
 function ImportSignIn({ returnUrl }: { returnUrl: string }) {
   return (
-    <SignInButton forceRedirectUrl={returnUrl} signUpForceRedirectUrl={returnUrl}>
-      <Button className="h-10">
+    <Button asChild className="h-10">
+      <Link href={{ pathname: "/sign-in", query: { redirect_url: returnUrl } }}>
         <LogIn aria-hidden />
         Sign in to import
-      </Button>
-    </SignInButton>
+      </Link>
+    </Button>
   );
 }
 

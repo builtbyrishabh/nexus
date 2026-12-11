@@ -1,6 +1,6 @@
 /** A bare YouTube video ID, as it appears in `watch?v=`. */
 export const youtubeVideoId = /^[A-Za-z0-9_-]{11}$/;
-export const youtubeChannelId = /^UC[A-Za-z0-9_-]{22}$/;
+const channelId = /^UC[A-Za-z0-9_-]{22}$/;
 const channelHandle = /^@[\p{L}\p{M}\p{N}_.·-]+$/u;
 const channelHosts = new Set(["youtube.com", "www.youtube.com", "m.youtube.com"]);
 const channelPath = /^\/(?:@[^/]+|(?:channel|c|user)\/[^/]+)(?:\/(?:featured|videos|shorts|streams|live|playlists|community|posts|releases|podcasts|about|channels|store))?$/;
@@ -14,7 +14,7 @@ type YouTubeScope =
 export function parseYouTubeScope(input: string): YouTubeScope | null {
   const value = input.trim();
   if (youtubeVideoId.test(value)) return { kind: "video", id: value, url: null };
-  if (youtubeChannelId.test(value)) return { kind: "channel-id", id: value };
+  if (channelId.test(value)) return { kind: "channel-id", id: value };
   if (channelHandle.test(value)) {
     return { kind: "channel-url", url: new URL(`https://www.youtube.com/${value}`) };
   }
@@ -39,7 +39,7 @@ export function parseYouTubeScope(input: string): YouTubeScope | null {
   } else if (channelHosts.has(url.hostname)) {
     if (channelPath.test(path)) {
       const [, prefix, channel] = path.split("/");
-      if (prefix === "channel" && !youtubeChannelId.test(channel ?? "")) return null;
+      if (prefix === "channel" && !channelId.test(channel ?? "")) return null;
       return { kind: "channel-url", url };
     }
     id = path === "/watch"
