@@ -4,10 +4,12 @@ import { db } from "~/server/db";
 import { source, userSource } from "~/server/db/schema";
 import {
   isSharedSource,
+  libraryCreatorHandle,
   type SourceLibrary,
 } from "~/server/domain/source-access";
 type AllowedCreator = SourceLibrary["allowedCreators"][number];
 const sharedSource = isSharedSource(source.creatorHandle, source.metadata);
+const creatorHandle = libraryCreatorHandle(source.id, source.creatorHandle, userSource.userId);
 
 /** Give one user access to a canonical source without duplicating its content. */
 export async function attachSourceToUser(
@@ -29,7 +31,7 @@ export async function listOwnedSources(userId: string) {
       title: source.title,
       url: source.url,
       author: source.author,
-      creatorHandle: source.creatorHandle,
+      creatorHandle,
       publishedAt: source.publishedAt,
       createdAt: source.createdAt,
       isPublic: sharedSource,
@@ -168,7 +170,7 @@ export async function loadSourceLibrary(
 ): Promise<SourceLibrary> {
   const rows = await db
     .select({
-      handle: source.creatorHandle,
+      handle: creatorHandle,
       displayName: source.author,
     })
     .from(source)

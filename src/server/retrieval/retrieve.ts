@@ -2,7 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 
 import { db } from "~/server/db";
 import { chunk, source, userSource } from "~/server/db/schema";
-import { isSharedSource } from "~/server/domain/source-access";
+import { isSharedSource, libraryCreatorHandle } from "~/server/domain/source-access";
 import type { Evidence } from "~/server/domain/types";
 import { embedQuery } from "~/server/ingest/embed";
 import {
@@ -40,6 +40,7 @@ type HydratedRow = {
  */
 const uuidArray = (ids: string[]): SQL => sql`${sql.param(ids)}::uuid[]`;
 const sharedSource = isSharedSource(sql`s.creator_handle`, sql`s.metadata`);
+const sourceCreator = libraryCreatorHandle(sql`s.id`, sql`s.creator_handle`, sql`us.user_id`);
 
 /** Dense retriever: pgvector cosine nearest-neighbors (HNSW). Returns chunk ids, best first. */
 async function denseSearch(
@@ -67,7 +68,7 @@ async function denseSearch(
         OR s.user_id = ${userId}
         OR ${sharedSource}
       )
-        ${creatorHandle ? sql`AND s.creator_handle = ${creatorHandle}` : sql``}
+        ${creatorHandle ? sql`AND ${sourceCreator} = ${creatorHandle}` : sql``}
       ORDER BY c.embedding <=> ${qvec}::vector
       LIMIT ${CANDIDATE_K}
     `);
@@ -99,7 +100,7 @@ async function sparseSearch(
         OR s.user_id = ${userId}
         OR ${sharedSource}
       )
-      ${creatorHandle ? sql`AND s.creator_handle = ${creatorHandle}` : sql``}
+      ${creatorHandle ? sql`AND ${sourceCreator} = ${creatorHandle}` : sql``}
     ORDER BY ts_rank_cd(c.tsv, q) DESC
     LIMIT ${CANDIDATE_K}
   `)) as unknown as { id: string }[];
