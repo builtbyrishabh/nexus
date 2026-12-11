@@ -282,6 +282,7 @@ describe.skipIf(!connectionString)("source library in Postgres", () => {
     const { jobId } = await service.startBrowserImport("browser-owner", { scope: "@TED", creator, videoIds: videoIds.slice(0, 2) });
     const job = await service.getChannelImport("browser-owner", jobId);
     if (!job) throw new Error("Job missing");
+    expect((await sql`select creator_handle from "Nexus_channel_import" where id = ${jobId}`)[0]?.creator_handle).toBe("ted");
     const item = job.items[0]!;
     const capture = { ...creator, videoId: item.videoId, title: "A browser capture", durationSec: 984, segments: [{ text: "Captions", startSec: 3.96, endSec: 8.52 }] };
     providers.start.mockResolvedValue({ runId: "browser-run" });

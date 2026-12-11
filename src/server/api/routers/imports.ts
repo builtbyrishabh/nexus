@@ -49,8 +49,8 @@ async function admitImport(userId: string, videoIds?: readonly string[]) {
 
 /**
  * YouTube import operations. Reads are open to guests (who own nothing, so they see only the shared
- * catalog); anything that changes a library needs a signed-in user. Every import mutation goes
- * through `admitImport` before any job is saved.
+ * catalog); anything that changes a library needs a signed-in user. Every mutation that starts or
+ * retries a job goes through `admitImport` before the job is saved.
  */
 export const importsRouter = createTRPCRouter({
   capacity: protectedProcedure.query(({ ctx }) => libraryVideoCapacity(ctx.userId)),

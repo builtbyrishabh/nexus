@@ -253,7 +253,10 @@ export async function retryFailedChannelImport(userId: string, jobId: string) {
   return { jobId };
 }
 
-/** Save the fixed list of new videos before capture; admission is re-checked here at insert. */
+/**
+ * Save the fixed list of new videos before capture. Admission runs again here to pick the new IDs
+ * and re-check capacity; it is not atomic with the insert, so a concurrent import can slip past it.
+ */
 export async function startBrowserImport(userId: string, input: z.infer<typeof browserStartSchema>) {
   const { newIds: ids } = await admitLibraryVideos(userId, input.videoIds);
   if (ids.length === 0) throw new ImportRefusedError("CONFLICT", "These videos are already in your library");

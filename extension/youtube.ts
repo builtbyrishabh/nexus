@@ -107,7 +107,10 @@ function operationBudget() {
   };
 }
 
-/** Helper tabs this worker opened; each belongs to one operation, which closes it. */
+/**
+ * Helper tabs this worker opened; each belongs to one operation, which closes it. IDs are never
+ * removed (Chrome does not reuse tab IDs in a session), so a racing query cannot borrow a closing helper.
+ */
 const helperTabs = new Set<number>();
 
 /** Borrow a user's YouTube tab (never navigated or closed) or open a private helper tab. */
@@ -130,7 +133,7 @@ async function withYouTubeTab<T>(work: (tabId: number) => Promise<T>): Promise<T
     }
     return await work(tabId);
   } finally {
-    if (helper?.id !== undefined) { helperTabs.delete(helper.id); await chrome.tabs.remove(helper.id); }
+    if (helper?.id !== undefined) await chrome.tabs.remove(helper.id);
   }
 }
 

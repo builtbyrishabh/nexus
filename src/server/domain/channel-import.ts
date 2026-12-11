@@ -48,8 +48,7 @@ export function canRetryImport(
   );
 }
 
-/** Persist a bounded, user-safe error string instead of provider objects or stack traces. */
-/** An import request Nexus refuses. `code` names the tRPC error the imports router maps it to. */
+/** An import request Nexus refuses; `code` is the tRPC error the imports router maps it to. */
 export class ImportRefusedError extends Error {
   constructor(
     readonly code: "BAD_REQUEST" | "NOT_FOUND" | "FORBIDDEN" | "CONFLICT",
@@ -59,6 +58,7 @@ export class ImportRefusedError extends Error {
   }
 }
 
+/** Persist a bounded, user-safe error string instead of provider objects or stack traces. */
 export function importErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   return (message.trim() || "Unknown import error").slice(0, 1_000);
