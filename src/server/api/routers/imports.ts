@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
-import { youTubeScopeSchema } from "~/lib/youtube-import-input";
+import { importJobIdSchema, youTubeScopeSchema } from "~/lib/youtube-import-input";
 import {
   createTRPCRouter,
   protectedProcedure,
@@ -17,13 +17,11 @@ import {
   ImportNotFoundError,
   ImportNotRetryableError,
   listChannelImports,
-  previewChannelImport,
   retryFailedChannelImport,
   startChannelImport,
 } from "~/server/imports/channel-import";
 import { consumeDailyQuota } from "~/server/usage-quota";
 
-const jobIdSchema = z.string().uuid();
 const importInput = z.object({ scope: youTubeScopeSchema });
 
 /**
@@ -31,10 +29,6 @@ const importInput = z.object({ scope: youTubeScopeSchema });
  * catalog); anything that changes a library needs a signed-in user.
  */
 export const importsRouter = createTRPCRouter({
-  preview: protectedProcedure
-    .input(importInput)
-    .query(({ input }) => previewChannelImport(input.scope)),
-
   list: viewerProcedure.query(({ ctx }) => listChannelImports(ctx.userId)),
 
   sources: viewerProcedure.query(({ ctx }) => listOwnedSources(ctx.userId)),
@@ -57,7 +51,7 @@ export const importsRouter = createTRPCRouter({
     }),
 
   byId: viewerProcedure
-    .input(z.object({ jobId: jobIdSchema }))
+    .input(z.object({ jobId: importJobIdSchema }))
     .query(async ({ ctx, input }) => {
       const job = await getChannelImport(ctx.userId, input.jobId);
       if (!job) throw new TRPCError({ code: "NOT_FOUND" });
@@ -65,7 +59,7 @@ export const importsRouter = createTRPCRouter({
     }),
 
   retryFailures: protectedProcedure
-    .input(z.object({ jobId: jobIdSchema }))
+    .input(z.object({ jobId: importJobIdSchema }))
     .mutation(async ({ ctx, input }) => {
       const job = await getChannelImport(ctx.userId, input.jobId);
       if (!job) throw new TRPCError({ code: "NOT_FOUND" });

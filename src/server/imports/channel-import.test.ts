@@ -33,7 +33,6 @@ const mocks = vi.hoisted(() => {
   return {
     db,
     captureEvent: vi.fn(),
-    discover: vi.fn(),
     itemsQuery,
     start: vi.fn(),
     updates,
@@ -46,15 +45,11 @@ const mocks = vi.hoisted(() => {
 vi.mock("~/server/db", () => ({ db: mocks.db }));
 vi.mock("workflow/api", () => ({ start: mocks.start }));
 vi.mock("~/server/telemetry", () => ({ captureEvent: mocks.captureEvent }));
-vi.mock("~/server/ingest/youtube-loader", () => ({
-  discoverYoutubeChannel: mocks.discover,
-}));
 
 const {
   combineImportHistory,
   launchChannelImport,
   listChannelImports,
-  previewChannelImport,
 } = await import("~/server/imports/channel-import");
 
 const historyJobs = (count: number, start = 0) =>
@@ -69,33 +64,6 @@ describe("channel import launch", () => {
     mocks.updates.length = 0;
     mocks.setRejectRunIdWrite(false);
     mocks.itemsQuery.from.mockReturnValue(mocks.itemsQuery);
-  });
-
-  it("previews the canonical channel without starting an import", async () => {
-    mocks.discover.mockResolvedValue({
-      channelId: "UC123",
-      creatorHandle: "creator",
-      displayName: "Creator Name",
-      refs: [{ kind: "youtube_video", externalId: "abcdefghijk" }],
-    });
-
-    await expect(previewChannelImport(" @Creator ")).resolves.toEqual({
-      kind: "channel",
-      channelId: "UC123",
-      creatorHandle: "creator",
-      displayName: "Creator Name",
-      importLimit: 3,
-    });
-    expect(mocks.discover).toHaveBeenCalledWith("@Creator", 1);
-    expect(mocks.start).not.toHaveBeenCalled();
-  });
-
-  it("keeps a video link scoped to a single video", async () => {
-    await expect(previewChannelImport("https://youtu.be/5e37ZT3SQbk")).resolves.toEqual({
-      kind: "video",
-      videoId: "5e37ZT3SQbk",
-    });
-    expect(mocks.discover).not.toHaveBeenCalled();
   });
 
   it("lists recent owned jobs with summaries derived from their items", async () => {

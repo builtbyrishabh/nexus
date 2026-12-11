@@ -2,7 +2,6 @@ import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { start } from "workflow/api";
 import { after } from "next/server";
 import { captureEvent } from "~/server/telemetry";
-import { parseYouTubeScope } from "~/lib/youtube-url";
 
 import { db } from "~/server/db";
 import {
@@ -10,12 +9,10 @@ import {
   channelImportItem,
 } from "~/server/db/schema";
 import {
-  CHANNEL_IMPORT_LIMIT,
   canRetryImport,
   importErrorMessage,
   summarizeImport,
 } from "~/server/domain/channel-import";
-import { discoverYoutubeChannel } from "~/server/ingest/youtube-loader";
 import { runChannelImport } from "~/workflows/channel-import";
 
 const restartableJobStatuses: Array<"queued" | "completed" | "failed"> = [
@@ -36,21 +33,6 @@ const terminalHistoryLimit = 20;
 
 export class ImportNotRetryableError extends Error {}
 export class ImportNotFoundError extends Error {}
-
-/** Resolve the target before a user confirms the import. */
-export async function previewChannelImport(scope: string) {
-  const target = parseYouTubeScope(scope);
-  if (target?.kind === "video") return { kind: "video", videoId: target.id } as const;
-
-  const resolved = await discoverYoutubeChannel(scope.trim(), 1);
-  return {
-    kind: "channel" as const,
-    channelId: resolved.channelId,
-    creatorHandle: resolved.creatorHandle,
-    displayName: resolved.displayName ?? resolved.creatorHandle,
-    importLimit: CHANNEL_IMPORT_LIMIT,
-  };
-}
 
 export function combineImportHistory<T extends { createdAt: Date }>(
   active: readonly T[],
