@@ -19,6 +19,7 @@ export type SourceMeta = {
   title: string;
   url: string;
   author?: string;
+  creatorHandle?: string;
   publishedAt?: Date;
 };
 

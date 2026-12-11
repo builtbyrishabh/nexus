@@ -1,12 +1,15 @@
-import { and, desc, eq, or, sql } from "drizzle-orm";
+import { and, desc, eq, or } from "drizzle-orm";
 
 import { db } from "~/server/db";
 import { source, userSource } from "~/server/db/schema";
 import {
-  PUBLIC_CREATOR_HANDLE,
+  isSharedSource,
+  libraryCreatorHandle,
   type SourceLibrary,
 } from "~/server/domain/source-access";
 type AllowedCreator = SourceLibrary["allowedCreators"][number];
+const sharedSource = isSharedSource(source.creatorHandle, source.metadata);
+const creatorHandle = libraryCreatorHandle(source.id, source.creatorHandle, userSource.userId);
 
 /** Give one user access to a canonical source without duplicating its content. */
 export async function attachSourceToUser(
@@ -28,10 +31,10 @@ export async function listOwnedSources(userId: string) {
       title: source.title,
       url: source.url,
       author: source.author,
-      creatorHandle: source.creatorHandle,
+      creatorHandle,
       publishedAt: source.publishedAt,
       createdAt: source.createdAt,
-      isPublic: sql<boolean>`coalesce(${source.creatorHandle} = ${PUBLIC_CREATOR_HANDLE}, false)`,
+      isPublic: sharedSource,
     })
     .from(source)
     .leftJoin(
@@ -42,7 +45,7 @@ export async function listOwnedSources(userId: string) {
       or(
         eq(userSource.userId, userId),
         eq(source.userId, userId),
-        eq(source.creatorHandle, PUBLIC_CREATOR_HANDLE),
+        sharedSource,
       ),
     )
     .orderBy(desc(source.createdAt));
@@ -167,7 +170,7 @@ export async function loadSourceLibrary(
 ): Promise<SourceLibrary> {
   const rows = await db
     .select({
-      handle: source.creatorHandle,
+      handle: creatorHandle,
       displayName: source.author,
     })
     .from(source)
@@ -179,7 +182,7 @@ export async function loadSourceLibrary(
       or(
         eq(userSource.userId, userId),
         eq(source.userId, userId),
-        eq(source.creatorHandle, PUBLIC_CREATOR_HANDLE),
+        sharedSource,
       ),
     );
 

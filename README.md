@@ -117,8 +117,22 @@ timestamped captions with Supadata's `mode=native` (one API credit per video);
 it does not request Supadata AI transcription. When YouTube's free oEmbed lookup
 can't supply a video's title or author (it refuses videos with embedding disabled),
 Nexus asks Supadata's metadata endpoint, which costs one more credit for that video.
-Without a key, local runs fetch captions and that fallback metadata directly from YouTube. Keep `TRANSCRIBE_FALLBACK=false` on Vercel while
-YouTube blocks its audio downloads.
+Without a key, local runs fetch captions and that fallback metadata directly from YouTube. Keep
+`TRANSCRIBE_FALLBACK=false` on Vercel while YouTube blocks its audio downloads.
+
+To import from the current Chrome tab, run `pnpm extension:build` and load
+`generated/chrome-extension` from Chrome's **Extensions → Developer mode →
+Load unpacked** screen. Open a YouTube video or channel, then click **Open in
+Nexus**. Sources uses your Nexus web session and offers to import the video or
+up to three recent channel uploads. After you start the import, progress is
+available in Sources even if you close Chrome. On any other tab, the button opens
+Sources without a source, so paste a link there instead.
+
+Set `NEXUS_EXTENSION_ORIGIN` when building the extension for a local or preview
+Nexus deployment.
+
+Videos imported through Sources stay private to the users who added them, even from the shared
+catalog's creator. A later `pnpm ingest` of that catalog can update their transcripts but keeps them private.
 
 ## Quality checks
 

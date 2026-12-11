@@ -24,6 +24,9 @@ export function firstCreatorName(
   }
 }
 
+/** Library imports skip only videos Nexus already indexed, so name skips for the reuse. */
+export const ALREADY_INDEXED_LABEL = "already indexed";
+
 export function isActiveImport(status: ImportOverview["status"]): boolean {
   return activeImportStatuses.includes(
     status as (typeof activeImportStatuses)[number],

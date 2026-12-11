@@ -9,12 +9,10 @@ import {
   channelImportItem,
 } from "~/server/db/schema";
 import {
-  CHANNEL_IMPORT_LIMIT,
   canRetryImport,
   importErrorMessage,
   summarizeImport,
 } from "~/server/domain/channel-import";
-import { discoverYoutubeChannel } from "~/server/ingest/youtube-loader";
 import { runChannelImport } from "~/workflows/channel-import";
 
 const restartableJobStatuses: Array<"queued" | "completed" | "failed"> = [
@@ -35,17 +33,6 @@ const terminalHistoryLimit = 20;
 
 export class ImportNotRetryableError extends Error {}
 export class ImportNotFoundError extends Error {}
-
-/** Resolve the canonical channel identity before a user confirms paid/long-running work. */
-export async function previewChannelImport(scope: string) {
-  const resolved = await discoverYoutubeChannel(scope.trim(), 1);
-  return {
-    channelId: resolved.channelId,
-    creatorHandle: resolved.creatorHandle,
-    displayName: resolved.displayName ?? resolved.creatorHandle,
-    importLimit: CHANNEL_IMPORT_LIMIT,
-  };
-}
 
 export function combineImportHistory<T extends { createdAt: Date }>(
   active: readonly T[],
