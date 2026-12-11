@@ -531,11 +531,6 @@ export function SourcesPage() {
   );
 }
 
-/**
- * Stable per-creator grouping key: prefer the handle, fall back to author.
- * Namespaced with a reserved prefix so free-text values can never collide with
- * control sentinels like "all".
- */
 function ImportSignIn({ returnUrl }: { returnUrl: string }) {
   return (
     <Button asChild className="h-10">
@@ -586,6 +581,11 @@ function ChromeImport({
   );
 }
 
+/**
+ * Stable per-creator grouping key: prefer the handle, fall back to author.
+ * Namespaced with a reserved prefix so free-text values can never collide with
+ * control sentinels like "all".
+ */
 function creatorKey(source: {
   creatorHandle: string | null;
   author: string | null;
