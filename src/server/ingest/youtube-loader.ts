@@ -5,7 +5,7 @@ import { Innertube, Log } from "youtubei.js";
 import { YoutubeTranscript } from "youtube-transcript";
 
 import { env } from "~/env";
-import { parseYouTubeScope } from "~/lib/youtube-url";
+import { creatorHandleFromUrl, creatorHandleOf, parseYouTubeScope } from "~/lib/youtube-url";
 import type {
   ChannelScope,
   Segment,
@@ -298,27 +298,6 @@ export type DiscoveredYouTubeChannel = {
   displayName?: string;
   refs: SourceRef[];
 };
-
-/** Prefer YouTube's canonical @handle, with its stable channel id as the fallback identity. */
-export function creatorHandleOf(
-  vanityUrl: string | undefined,
-  channelId: string,
-): string {
-  const creator = vanityUrl ? parseYouTubeScope(vanityUrl) : null;
-  return (creator?.kind === "channel-url" && creatorHandleFromUrl(creator.url)) || channelId;
-}
-
-function creatorHandleFromUrl(url: URL): string | undefined {
-  const [, prefix, id] = url.pathname.split("/");
-  if (prefix === "channel") return id;
-  if (prefix?.startsWith("@")) {
-    try {
-      return decodeURIComponent(prefix.slice(1)).toLowerCase();
-    } catch {
-      return undefined;
-    }
-  }
-}
 
 async function* discoverVideos(
   channel: Pick<YouTubeChannel, "getVideos">,

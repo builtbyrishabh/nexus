@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { youTubeScopeSchema } from "./youtube-import-input";
-import { canonicalYouTubeUrl, isSecureYouTubeVideoUrl, parseYouTubeScope } from "./youtube-url";
+import { canonicalYouTubeUrl, creatorHandleOf, isSecureYouTubeVideoUrl, parseYouTubeScope } from "./youtube-url";
 
 const videoId = "UF8uR6Z6KLc";
 const channelId = "UC0123456789abcdefghijkl";
@@ -80,5 +80,16 @@ describe("YouTube scopes", () => {
 
     expect(parseYouTubeScope(url)).toMatchObject({ kind: "video", id: videoId });
     expect(youTubeScopeSchema.safeParse(url).success).toBe(accepted);
+  });
+});
+
+describe("creatorHandleOf — one creator identity for server and Chrome", () => {
+  it.each([
+    ["https://www.youtube.com/@AlexHormozi", "alexhormozi"],
+    ["@AlexHormozi", "alexhormozi"],
+    [undefined, "UC-stable"],
+    ["not a url", "UC-stable"],
+  ])("%s → %s", (vanity, handle) => {
+    expect(creatorHandleOf(vanity, "UC-stable")).toBe(handle);
   });
 });

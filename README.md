@@ -154,10 +154,11 @@ catalog videos do not consume slots. Both web and browser imports check the limi
 before admission and before indexing/attachment; simultaneous in-flight imports can
 slightly exceed it. Existing libraries remain readable and removable at the limit.
 
-After merging this pre-launch schema change, run `pnpm db:push` on **each database**
-to add `uploader_id`, browser `input_mode`, and replace the old source identity pair
-with the single `(kind, external_id, uploader_id) NULLS NOT DISTINCT` constraint.
-No transition schema or compatibility rollout is needed before launch.
+This schema change needs `pnpm db:push` on **each database before you deploy the new
+code**: it adds `uploader_id` and browser `input_mode`, and replaces the old source identity
+pair with the single `(kind, external_id, uploader_id) NULLS NOT DISTINCT` constraint. The new
+code cannot read the old schema; old deployments can still serve chat but cannot import
+until they are replaced.
 
 ## Quality checks
 

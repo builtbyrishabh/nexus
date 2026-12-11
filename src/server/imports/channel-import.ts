@@ -10,14 +10,14 @@ import {
 } from "~/server/db/schema";
 import {
   canRetryImport,
+  ImportRefusedError,
   importErrorMessage,
   summarizeImport,
 } from "~/server/domain/channel-import";
-import { TRPCError } from "@trpc/server";
 import type { z } from "zod";
 import { browserStartSchema, type BrowserCapture } from "~/lib/browser-import";
-import { libraryVideoCapacity } from "~/server/domain/source-library";
-import { consumeDailyQuota } from "~/server/usage-quota";
+import { creatorHandleOf } from "~/lib/youtube-url";
+import { admitLibraryVideos } from "~/server/domain/source-library";
 import { completeImport, runBrowserItem, runChannelImport } from "~/workflows/channel-import";
 
 const restartableJobStatuses: Array<"queued" | "completed" | "failed"> = [
@@ -35,9 +35,6 @@ const terminalJobStatuses: Array<"completed" | "failed"> = [
   "failed",
 ];
 const terminalHistoryLimit = 20;
-
-export class ImportNotRetryableError extends Error {}
-export class ImportNotFoundError extends Error {}
 
 export function combineImportHistory<T extends { createdAt: Date }>(
   active: readonly T[],
@@ -111,8 +108,8 @@ export async function launchChannelImport(
   userId: string,
 ): Promise<void> {
   const job = await db.query.channelImport.findFirst({ where: and(eq(channelImport.id, jobId), eq(channelImport.userId, userId)) });
-  if (!job) throw new ImportNotFoundError();
-  if (job.inputMode === "browser") throw new ImportNotRetryableError();
+  if (!job) throw new ImportRefusedError("NOT_FOUND");
+  if (job.inputMode === "browser") throw new ImportRefusedError("CONFLICT");
   let run: Awaited<ReturnType<typeof start>>;
   try {
     run = await start(runChannelImport, [jobId]);
@@ -210,7 +207,7 @@ export async function retryFailedChannelImport(userId: string, jobId: string) {
       eq(channelImport.userId, userId),
     ),
   });
-  if (!job) throw new ImportNotFoundError();
+  if (!job) throw new ImportRefusedError("NOT_FOUND");
 
   const failedItem = await db.query.channelImportItem.findFirst({
     where: and(
@@ -219,7 +216,7 @@ export async function retryFailedChannelImport(userId: string, jobId: string) {
     ),
   });
   if (!canRetryImport(job.status, failedItem ? 1 : 0, job.inputMode)) {
-    throw new ImportNotRetryableError();
+    throw new ImportRefusedError("CONFLICT");
   }
 
   const claimed = await db.transaction(async (tx) => {
@@ -249,24 +246,21 @@ export async function retryFailedChannelImport(userId: string, jobId: string) {
     return row;
   });
 
-  if (!claimed) throw new ImportNotRetryableError();
+  if (!claimed) throw new ImportRefusedError("CONFLICT");
 
   if (job.inputMode !== "browser") await launchChannelImport(jobId, userId);
 
   return { jobId };
 }
 
-/** Validate admission before spending one batch allowance; save the fixed list before capture. */
+/** Save the fixed list of new videos before capture; admission is re-checked here at insert. */
 export async function startBrowserImport(userId: string, input: z.infer<typeof browserStartSchema>) {
-  const capacity = await libraryVideoCapacity(userId);
-  const ids = [...new Set(input.videoIds)].filter((id) => !capacity.skipIds.includes(id));
-  if (ids.length === 0) throw new TRPCError({ code: "CONFLICT", message: "These videos are already in your library" });
-  if (ids.length > capacity.remaining) throw new TRPCError({ code: "FORBIDDEN", message: "Library video limit reached. Remove a video or see README #run-locally to raise the limit." });
-  if (!(await consumeDailyQuota(userId, "import"))) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Daily import limit reached" });
+  const { newIds: ids } = await admitLibraryVideos(userId, input.videoIds);
+  if (ids.length === 0) throw new ImportRefusedError("CONFLICT", "These videos are already in your library");
   const job = await db.transaction(async (tx) => {
     const [saved] = await tx.insert(channelImport).values({
       userId, scope: input.scope, inputMode: "browser", status: "processing",
-      creatorHandle: input.creator.handle?.slice(1), startedAt: new Date(),
+      creatorHandle: creatorHandleOf(input.creator.handle, input.creator.channelId), startedAt: new Date(),
     }).returning({ id: channelImport.id });
     if (!saved) throw new Error("Failed to create the browser import");
     await tx.insert(channelImportItem).values(ids.map((externalId, position) => ({ jobId: saved.id, externalId, position })));
@@ -278,17 +272,17 @@ export async function startBrowserImport(userId: string, input: z.infer<typeof b
 
 async function ownedBrowserItem(userId: string, jobId: string, itemId: string) {
   const job = await db.query.channelImport.findFirst({ where: and(eq(channelImport.id, jobId), eq(channelImport.userId, userId)) });
-  if (!job) throw new TRPCError({ code: "NOT_FOUND" });
-  if (job.inputMode !== "browser") throw new TRPCError({ code: "CONFLICT" });
+  if (!job) throw new ImportRefusedError("NOT_FOUND");
+  if (job.inputMode !== "browser") throw new ImportRefusedError("CONFLICT");
   const item = await db.query.channelImportItem.findFirst({ where: and(eq(channelImportItem.id, itemId), eq(channelImportItem.jobId, jobId)) });
-  if (!item) throw new TRPCError({ code: "NOT_FOUND" });
+  if (!item) throw new ImportRefusedError("NOT_FOUND");
   return item;
 }
 
 /** ACK only after Workflow durably accepts the capture; a failed enqueue stays resumable. */
 export async function uploadBrowserCapture(userId: string, jobId: string, itemId: string, capture: BrowserCapture) {
   const item = await ownedBrowserItem(userId, jobId, itemId);
-  if (item.externalId !== capture.videoId) throw new TRPCError({ code: "BAD_REQUEST", message: "Capture does not match the selected video" });
+  if (item.externalId !== capture.videoId) throw new ImportRefusedError("BAD_REQUEST", "Capture does not match the selected video");
   if (item.status !== "queued") return { status: item.status };
   const run = await start(runBrowserItem, [jobId, itemId, capture]);
   try {

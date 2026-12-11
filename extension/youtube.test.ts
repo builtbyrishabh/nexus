@@ -8,6 +8,8 @@ const capture = {
   segments: [{ text: "First", startSec: 3.96, endSec: 8.52 }, { text: ">> applause", startSec: 983.166, endSec: 985.186 }],
 };
 
+const track = (languageCode: string, kind?: string) => ({ languageCode, kind, baseUrl: "https://www.youtube.com/api/timedtext" });
+
 describe("browser caption contract", () => {
   it("decodes XML, entities and real fractional timing without rounding to video duration", () => {
     expect(parseCaptionXml('<transcript><text start="3.96" dur="4.56">So &amp; Reed &amp;gt; &amp;#39;AI&amp;#39;</text></transcript>')).toEqual([
@@ -58,10 +60,18 @@ describe("browser caption contract", () => {
     { name: "default audio manual", defaultAudioTrackIndex: 0, audioTracks: [{ audioTrackId: "ja.4" }], expected: "ja" },
     { name: "original ASR family", expected: "ja" },
   ])("preserves upstream track precedence: $name", ({ expected, ...options }) => {
-    const track = (languageCode: string, kind?: string) => ({ languageCode, kind, baseUrl: "https://www.youtube.com/api/timedtext" });
     const captionTracks = [track("en"), track("fr"), track("ja", "asr"), track("ja")];
     expect(pickCaptionTrack({ captionTracks, audioTracks: [], ...options })?.languageCode).toBe(expected);
     expect(pickCaptionTrack({ captionTracks: [track("fr"), track("en-GB")], audioTracks: [] })?.languageCode).toBe("en-GB");
+  });
+
+  it.each([
+    { name: "no tracks", captionTracks: [], expected: undefined },
+    { name: "one non-English manual track", captionTracks: [track("de")], expected: "de" },
+    { name: "last valid default index", captionTracks: [track("fr"), track("de")], defaultCaptionTrackIndex: 1, expected: "de" },
+    { name: "out-of-range default index", captionTracks: [track("fr"), track("de")], defaultCaptionTrackIndex: 2, expected: "fr" },
+  ])("picks a track at the boundaries: $name", ({ expected, ...renderer }) => {
+    expect(pickCaptionTrack({ audioTracks: [], ...renderer })?.languageCode).toBe(expected);
   });
 });
 

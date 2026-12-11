@@ -1,6 +1,7 @@
 vi.mock("server-only", () => ({}));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FatalError } from "workflow";
+import { ImportRefusedError } from "~/server/domain/channel-import";
 
 const mockEnv = vi.hoisted(() => ({ SUPADATA_API_KEY: undefined as string | undefined }));
 vi.mock("~/env", () => ({ env: mockEnv }));
@@ -30,9 +31,9 @@ const persistence = vi.hoisted(() => ({
   insertedItems: vi.fn(),
   updatedRows: vi.fn(),
 }));
-const library = vi.hoisted(() => ({ capacity: vi.fn(), reuse: vi.fn() }));
+const library = vi.hoisted(() => ({ admit: vi.fn(), reuse: vi.fn() }));
 vi.mock("~/server/domain/source-library", () => ({
-  libraryVideoCapacity: library.capacity, reusableLibraryVideo: library.reuse,
+  admitLibraryVideos: library.admit, reusableLibraryVideo: library.reuse,
   attachSourceToUser: vi.fn(),
 }));
 const providers = vi.hoisted(() => ({
@@ -42,6 +43,7 @@ const providers = vi.hoisted(() => ({
 
 vi.mock("~/server/db", () => {
   const tx = {
+    select: () => ({ from: () => ({ where: () => ({ for: async () => [] }) }) }),
     insert: () => ({
       values: (rows: unknown) => {
         persistence.values(rows);
@@ -180,7 +182,7 @@ describe("new YouTube import jobs", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     persistence.updatedRows.mockResolvedValue([]);
-    library.capacity.mockResolvedValue({ remaining: 10, skipIds: [] });
+    library.admit.mockResolvedValue({ newIds: [], remaining: 10 });
     library.reuse.mockResolvedValue(undefined);
   });
 
@@ -206,7 +208,7 @@ describe("new YouTube import jobs", () => {
   });
 
   it("browser jobs bypass batch discovery/finalization and use a capture-only loader after one claim", async () => {
-    const capture = { videoId: "5e37ZT3SQbk", title: "TED", author: "TED", channelId: "UCAuUUnT6oDeKwE6v1NGQxug", durationSec: 984, segments: [{ text: "caption", startSec: 1, endSec: 2 }] };
+    const capture = { videoId: "5e37ZT3SQbk", title: "TED", author: "TED", channelId: "UCAuUUnT6oDeKwE6v1NGQxug", handle: "@TED", durationSec: 984, segments: [{ text: "caption", startSec: 1, endSec: 2 }] };
     persistence.findJob.mockResolvedValue({ ...job, inputMode: "browser" });
     await runChannelImport(job.id);
     expect(persistence.set).not.toHaveBeenCalled();
@@ -219,7 +221,7 @@ describe("new YouTube import jobs", () => {
       return { status: "ingested", sourceId: "source-1", title: "TED" };
     });
     await runBrowserItem(job.id, "item-1", capture);
-    expect(providers.ingestSource).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ browserImport: { uploaderId: job.userId } }));
+    expect(providers.ingestSource).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ creatorHandle: "ted", browserImport: { uploaderId: job.userId } }));
     expect(providers.discoverChannel).not.toHaveBeenCalled();
     await runBrowserItem(job.id, "item-1", capture);
     expect(providers.ingestSource).toHaveBeenCalledOnce();
@@ -231,7 +233,8 @@ describe("new YouTube import jobs", () => {
   it("bounds web channel discovery and refuses indexing when the library fills", async () => {
     const externalId = "5e37ZT3SQbk";
     persistence.findJob.mockResolvedValue({ ...job, inputMode: "server", scope: "@TED" });
-    library.capacity.mockResolvedValueOnce({ remaining: 1, skipIds: [] }).mockResolvedValue({ remaining: 0, skipIds: [] });
+    const full = new ImportRefusedError("FORBIDDEN", "Library video limit reached");
+    library.admit.mockResolvedValueOnce({ newIds: [], remaining: 1 }).mockRejectedValue(full);
     providers.discoverChannel.mockResolvedValue({ refs: [{ externalId }], creatorHandle: "TED" });
     persistence.insertedItems.mockResolvedValueOnce([{ id: "item-1", externalId }]);
     persistence.updatedRows.mockResolvedValueOnce([{ jobId: job.id }]);

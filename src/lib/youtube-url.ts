@@ -66,3 +66,27 @@ export function canonicalYouTubeUrl(input: string): string | null {
   const path = segments[1]?.startsWith("@") ? segments.slice(0, 2) : segments.slice(0, 3);
   return `https://www.youtube.com${path.join("/")}`;
 }
+
+/**
+ * Nexus's one creator identity: YouTube's @handle lowercased, else the stable channel ID.
+ * `vanity` is a channel URL or a bare @handle (as Chrome reports it).
+ */
+export function creatorHandleOf(
+  vanity: string | undefined,
+  channelId: string,
+): string {
+  const creator = vanity ? parseYouTubeScope(vanity) : null;
+  return (creator?.kind === "channel-url" && creatorHandleFromUrl(creator.url)) || channelId;
+}
+
+export function creatorHandleFromUrl(url: URL): string | undefined {
+  const [, prefix, id] = url.pathname.split("/");
+  if (prefix === "channel") return id;
+  if (prefix?.startsWith("@")) {
+    try {
+      return decodeURIComponent(prefix.slice(1)).toLowerCase();
+    } catch {
+      return undefined;
+    }
+  }
+}

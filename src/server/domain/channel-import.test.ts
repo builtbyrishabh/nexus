@@ -45,6 +45,7 @@ describe("channel import retry transition", () => {
     expect(canRetryImport("queued", 0, "browser")).toBe(false);
     expect(canRetryImport("processing", 1, "browser")).toBe(true);
     expect(canRetryImport("completed", 0, "browser")).toBe(false);
+    expect(canRetryImport("completed", 1, "browser")).toBe(true);
     expect(canRetryImport("discovering", 1)).toBe(false);
     expect(canRetryImport("processing", 1)).toBe(false);
     expect(canRetryImport("completed", 0)).toBe(false);

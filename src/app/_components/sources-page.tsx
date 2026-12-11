@@ -34,9 +34,12 @@ import { Input } from "~/components/ui/input";
 import { Progress } from "~/components/ui/progress";
 import {
   ALREADY_INDEXED_LABEL,
+  countLabel,
+  importNeedsPolling,
   importStatusLabel,
   importItemError,
   isActiveImport,
+  queuedLabel,
 } from "~/app/_components/source-view";
 import { importJobIdSchema, youTubeScopeSchema } from "~/lib/youtube-import-input";
 import {
@@ -77,7 +80,6 @@ export function SourcesPage() {
     if (saved.success) { setExtensionId(saved.data); localStorage.setItem("nexus-extension-id", saved.data); }
   }, [linkedExtension]);
   const browser = useBrowserImport(extensionId, userId, (jobId) => {
-    activeJobIds.current.add(jobId);
     void setImportQuery({ import: null, job: jobId });
   });
   const capacity = api.imports.capacity.useQuery(undefined, { enabled: Boolean(isSignedIn) });
@@ -91,13 +93,13 @@ export function SourcesPage() {
   const returnExtension = linkedExtension ?? extensionId;
   if (returnExtension) returnParams.set("ext", returnExtension);
   const returnUrl = returnParams.size ? `/sources?${returnParams}` : "/sources";
-  const activeJobIds = useRef(new Set<string>());
 
   const discoveryTarget = useRef<string | null>(null);
   useEffect(() => { discoveryTarget.current = null; }, [userId]);
   useEffect(() => {
     if (!handoff || !isSignedIn || !extensionId || !capacity.data || capacity.data.remaining === 0 || browser.busy) return;
-    const key = `${userId}:${handoff}:${extensionId}`;
+    // Library changes (a removal, a finished import) re-run discovery against the new skip list.
+    const key = `${userId}:${handoff}:${extensionId}:${capacity.data.used}:${capacity.data.skipIds.length}`;
     if (discoveryTarget.current === key) return;
     discoveryTarget.current = key;
     browser.clearDiscovery(); setImportCount(null);
@@ -108,34 +110,26 @@ export function SourcesPage() {
     }
   }, [handoff, isSignedIn, extensionId, capacity.data, browser, userId]);
   const sources = api.imports.sources.useQuery();
+  // An accepted upload stays queued until its workflow claims it; keep polling until then.
+  const hasAcceptedUpload = (jobId: string, queuedIds: readonly string[]) =>
+    Boolean(browser.accepted[jobId]?.some((id) => queuedIds.includes(id)));
   const jobs = api.imports.list.useQuery(undefined, {
     refetchInterval: (query) =>
-      query.state.data?.some((job) => job.inputMode === "browser"
-        ? job.summary.processing > 0 || Boolean(browser.accepted[job.id]?.some((id) => job.queuedItemIds.includes(id)))
-        : isActiveImport(job.status))
-        ? 2_500
-        : false,
+      query.state.data?.some((job) => importNeedsPolling(job, hasAcceptedUpload(job.id, job.queuedItemIds))) ? 2_500 : false,
   });
   const selectedJob = api.imports.byId.useQuery(
     { jobId: selectedJobId ?? "00000000-0000-4000-8000-000000000000" },
     {
       enabled: Boolean(isSignedIn && selectedJobId),
-      refetchInterval: (query) =>
-        query.state.data && (query.state.data.inputMode === "browser"
-          ? query.state.data.summary.processing > 0 || Boolean(browser.accepted[query.state.data.id]?.length)
-          : isActiveImport(query.state.data.status))
+      refetchInterval: ({ state: { data } }) =>
+        data && importNeedsPolling(data, hasAcceptedUpload(data.id, data.items.filter((item) => item.status === "queued").map((item) => item.id)))
           ? 2_500
           : false,
     },
   );
 
-  useEffect(() => {
-    if (selectedJob.data?.inputMode === "browser") browser.observe(selectedJob.data.id, selectedJob.data.items);
-  }, [selectedJob.data, browser]);
-
   const startImport = api.imports.start.useMutation({
     onSuccess: ({ jobId }) => {
-      activeJobIds.current.add(jobId);
       void setImportQuery({ import: null, job: jobId });
       setSourceError(null);
       setScope("");
@@ -147,7 +141,6 @@ export function SourcesPage() {
     startImport.error?.data?.zodError?.fieldErrors;
   const retryImport = api.imports.retryFailures.useMutation({
     onSuccess: ({ jobId }) => {
-      activeJobIds.current.add(jobId);
       void utils.imports.byId.invalidate({ jobId });
       void utils.imports.list.invalidate();
     },
@@ -159,19 +152,19 @@ export function SourcesPage() {
     },
   });
 
+  // The library and its capacity change whenever a video settles or a job ends, on either import path.
+  const settled = jobs.data
+    ?.map((job) => `${job.id}:${job.status}:${job.summary.ingested + job.summary.skipped + job.summary.failed}`)
+    .join();
+  const lastSettled = useRef(settled);
   useEffect(() => {
-    if (!jobs.data) return;
-    const nextActiveIds = new Set(
-      jobs.data
-        .filter((job) => isActiveImport(job.status))
-        .map((job) => job.id),
-    );
-    const importFinished = [...activeJobIds.current].some(
-      (jobId) => !nextActiveIds.has(jobId),
-    );
-    activeJobIds.current = nextActiveIds;
-    if (importFinished) void utils.imports.sources.invalidate();
-  }, [jobs.data, utils.imports.sources]);
+    if (settled === lastSettled.current) return;
+    const firstLoad = lastSettled.current === undefined;
+    lastSettled.current = settled;
+    if (firstLoad) return;
+    void utils.imports.sources.invalidate();
+    void utils.imports.capacity.invalidate();
+  }, [settled, utils]);
 
   /** Drop only the Chrome handoff target; any selected job stays open. */
   function discardHandoff() {
@@ -264,7 +257,9 @@ export function SourcesPage() {
           <Show when="signed-in">
             {handoff && !extensionId && <p role="alert" className="mt-3 text-sm text-muted-foreground">Update or reload the Nexus extension and open this source from Chrome again.</p>}
             {handoff && handoffTarget?.kind === "video" && browser.discovery?.skipped === 1 && <p className="mt-3 text-sm text-muted-foreground">This video is already in your library.</p>}
-            {capacity.data && <p className="mt-3 text-sm text-muted-foreground">{capacity.data.used} of {capacity.data.limit} library videos used · {capacity.data.remaining} slots available. {capacity.data.remaining === 0 && <a href="https://github.com/builtbyrishabh/nexus#run-locally" className="underline">Remove a video or raise your self-hosted limit.</a>}</p>}
+            {capacity.isLoading && <p className="mt-3 text-sm text-muted-foreground">Checking your library limit…</p>}
+            {capacity.error && <p role="alert" className="mt-3 text-sm text-destructive">Could not load your library limit. <button className="underline" onClick={() => void capacity.refetch()}>Try again</button></p>}
+            {capacity.data && <p className="mt-3 text-sm text-muted-foreground">{capacity.data.used} of {countLabel(capacity.data.limit, "library video")} used · {countLabel(capacity.data.remaining, "slot")} available. {capacity.data.remaining === 0 && <a href="https://github.com/builtbyrishabh/nexus#run-locally" className="underline">Remove a video or raise your self-hosted limit.</a>}</p>}
             {browser.error && <p role="alert" className="mt-3 text-sm text-destructive">{browser.error} {handoff && <button className="underline" onClick={() => { discoveryTarget.current = null; void capacity.refetch(); }}>Try again</button>}</p>}
             {!handoff && (
               <form
@@ -330,7 +325,7 @@ export function SourcesPage() {
               <h2 className="text-lg font-semibold">Your library</h2>
               {sources.data && (
                 <span className="ml-auto text-sm text-muted-foreground">
-                  {sources.data.length} {sources.data.length === 1 ? "video" : "videos"}
+                  {countLabel(sources.data.length, "video")}
                 </span>
               )}
               <ChevronDown
@@ -501,7 +496,7 @@ export function SourcesPage() {
                       <p className="mt-2 text-xs text-muted-foreground">
                         {job.summary.ingested} ready · {job.summary.skipped}{" "}
                         {ALREADY_INDEXED_LABEL} · {job.summary.processing} indexing ·{" "}
-                        {job.summary.queued} waiting for Chrome · {job.summary.failed} failed
+                        {job.summary.queued} {queuedLabel(job.inputMode).toLowerCase()} · {job.summary.failed} failed
                       </p>
                     </button>
                   );
@@ -550,7 +545,7 @@ export function SourcesPage() {
                 <div key={label} className="rounded-xl bg-muted/60 p-3">
                   <p className="text-xl font-semibold tabular-nums">{value}</p>
                   <p className="mt-1 text-xs text-muted-foreground first-letter:uppercase">
-                    {label === "skipped" ? ALREADY_INDEXED_LABEL : label === "ingested" ? "Ready" : label === "queued" ? "Waiting for Chrome" : label === "processing" ? "Indexing" : label}
+                    {label === "skipped" ? ALREADY_INDEXED_LABEL : label === "ingested" ? "Ready" : label === "queued" ? queuedLabel(selectedJob.data.inputMode) : label === "processing" ? "Indexing" : label}
                   </p>
                 </div>
               ))}
@@ -659,7 +654,7 @@ function ChromeImport({
       </div>
       <div className="flex shrink-0 flex-col gap-2">
         {!isVideo && discovery && <>
-          <p className="text-sm text-muted-foreground">Found {discovery.videoIds.length} new videos · skipped {discovery.skipped} already in your library</p>
+          <p className="text-sm text-muted-foreground">Found {countLabel(discovery.videoIds.length, "new video")} · skipped {discovery.skipped} already in your library</p>
           {maximum > 0 ? <label className="space-y-1 text-sm">Videos to import
             <Input type="number" min={1} max={maximum} step={1} value={count ?? maximum}
               onChange={(event) => onCount(Math.max(1, Math.min(maximum, Number(event.currentTarget.value) || 1)))} />

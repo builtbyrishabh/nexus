@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { db } from "~/server/db";
+import { ImportRefusedError } from "~/server/domain/channel-import";
 
 const service = vi.hoisted(() => ({
   get: vi.fn(),
@@ -15,7 +16,7 @@ const service = vi.hoisted(() => ({
 const library = vi.hoisted(() => ({
   list: vi.fn(),
   remove: vi.fn(),
-  capacity: vi.fn(),
+  admit: vi.fn(),
 }));
 const quota = vi.hoisted(() => ({ consume: vi.fn() }));
 
@@ -27,12 +28,10 @@ vi.mock("~/server/imports/channel-import", () => ({
   startBrowserImport: service.browserStart,
   uploadBrowserCapture: service.upload,
   reportBrowserCaptureFailure: service.failure,
-  ImportNotFoundError: class ImportNotFoundError extends Error {},
-  ImportNotRetryableError: class ImportNotRetryableError extends Error {},
 }));
 vi.mock("~/server/domain/source-library", () => ({
   listOwnedSources: library.list,
-  libraryVideoCapacity: library.capacity,
+  admitLibraryVideos: library.admit,
   removeOwnedSource: library.remove,
 }));
 vi.mock("~/server/usage-quota", () => ({ consumeDailyQuota: quota.consume }));
@@ -54,7 +53,7 @@ describe("imports router ownership boundary", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     quota.consume.mockResolvedValue(true);
-    library.capacity.mockResolvedValue({ limit: 10, used: 0, remaining: 10, skipIds: [] });
+    library.admit.mockResolvedValue({ newIds: [], remaining: 10 });
   });
 
   it.each([
@@ -66,6 +65,8 @@ describe("imports router ownership boundary", () => {
     service.start.mockResolvedValueOnce({ jobId });
     await expect(caller("user-a").start({ scope })).resolves.toEqual({ jobId });
     expect(service.start).toHaveBeenCalledWith("user-a", scope);
+    // A video is admitted by ID (an owned one is free); a channel needs one free slot.
+    expect(library.admit).toHaveBeenCalledWith("user-a", scope.includes("UF8uR6Z6KLc") ? ["UF8uR6Z6KLc"] : undefined);
   });
 
   it.each([
@@ -153,6 +154,7 @@ describe("imports router ownership boundary", () => {
       jobId,
     });
     expect(service.retry).toHaveBeenCalledWith("user-a", jobId);
+    expect(library.admit).toHaveBeenCalledWith("user-a", ["5e37ZT3SQbk"]);
   });
 
   it("does not retry after the daily import quota is exhausted", async () => {
@@ -188,7 +190,7 @@ describe("imports router ownership boundary", () => {
   });
 
   it("refuses a full library before spending a daily allowance", async () => {
-    library.capacity.mockResolvedValue({ limit: 10, used: 10, remaining: 0, skipIds: [] });
+    library.admit.mockRejectedValue(new ImportRefusedError("FORBIDDEN", "Library video limit reached"));
     await expect(caller("user-a").start({ scope: "@creator" })).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(quota.consume).not.toHaveBeenCalled();
     expect(service.start).not.toHaveBeenCalled();

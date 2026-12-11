@@ -107,12 +107,16 @@ function operationBudget() {
   };
 }
 
-/** Own only helper tabs; an existing YouTube tab is neither navigated nor closed. */
+/** Helper tabs this worker opened; each belongs to one operation, which closes it. */
+const helperTabs = new Set<number>();
+
+/** Borrow a user's YouTube tab (never navigated or closed) or open a private helper tab. */
 async function withYouTubeTab<T>(work: (tabId: number) => Promise<T>): Promise<T> {
-  const existing = (await chrome.tabs.query({ url: "https://www.youtube.com/*" })).find((tab) => tab.id !== undefined);
+  const existing = (await chrome.tabs.query({ url: "https://www.youtube.com/*" })).find((tab) => tab.id !== undefined && !helperTabs.has(tab.id));
   const helper = existing ? undefined : await chrome.tabs.create({ url: "https://www.youtube.com/", active: false });
   const tabId = existing?.id ?? helper?.id;
   if (tabId === undefined) throw new CaptureError("unsupported");
+  if (helper) helperTabs.add(tabId);
   try {
     if (helper) {
       await new Promise<void>((resolve, reject) => {
@@ -125,7 +129,9 @@ async function withYouTubeTab<T>(work: (tabId: number) => Promise<T>): Promise<T
       });
     }
     return await work(tabId);
-  } finally { if (helper?.id !== undefined) await chrome.tabs.remove(helper.id); }
+  } finally {
+    if (helper?.id !== undefined) { helperTabs.delete(helper.id); await chrome.tabs.remove(helper.id); }
+  }
 }
 
 /** Serialized into MAIN: return explicit failures because Chrome may swallow injected exceptions. */

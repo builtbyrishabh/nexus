@@ -238,7 +238,8 @@ export async function ingestSource(
             url: meta.url,
             author: sql`coalesce(excluded.author, ${sourceTable.author})`,
             contentHash,
-            metadata: sql`coalesce(${sourceTable.metadata}, '{}'::jsonb) || excluded.metadata`,
+            // Intentional catalog ingest publishes a row a library import first saved as private.
+            metadata: sql`(coalesce(${sourceTable.metadata}, '{}'::jsonb) - 'visibility') || excluded.metadata`,
             ...creatorTag,
           },
         }).returning();

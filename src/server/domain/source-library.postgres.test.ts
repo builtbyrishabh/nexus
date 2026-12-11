@@ -240,7 +240,8 @@ describe.skipIf(!connectionString)("source library in Postgres", () => {
       async loadMeta() { return { ...ref, title: text, author: "TED", url: `https://www.youtube.com/watch?v=${ref.externalId}` }; },
       async loadTranscript() { return { provenance: "captions", segments: [{ text, startSec: 1, endSec: 2 }] }; },
     };
-    const canonical = await ingestSource(ref, loader);
+    // A web library import saves the canonical row first, private; catalog ingest then publishes it.
+    const canonical = await ingestSource(ref, loader, { intent: "library-import" });
     text = "Canonical updated";
     expect((await ingestSource(ref, loader)).sourceId).toBe(canonical.sourceId);
     text = "Uploader A private";
@@ -257,20 +258,27 @@ describe.skipIf(!connectionString)("source library in Postgres", () => {
     expect(await sql`select s.uploader_id, c.text from "Nexus_source" s join "Nexus_chunk" c on c.source_id = s.id where s.external_id = ${ref.externalId} order by s.uploader_id nulls first`).toEqual([
       { uploader_id: null, text: "Canonical updated" }, { uploader_id: "uploader-a", text: "Uploader A private" }, { uploader_id: "uploader-b", text: "Uploader B private" },
     ]);
+    expect((await sql`select uploader_id, metadata->>'visibility' as visibility from "Nexus_source" where external_id = ${ref.externalId} order by uploader_id nulls first`).map((row) => row.visibility)).toEqual([null, "private", "private"]);
     await library.attachSourceToUser("uploader-a", a.sourceId);
     expect(await library.libraryVideoCapacity("uploader-a")).toMatchObject({ used: 1, remaining: 9, skipIds: [ref.externalId] });
+    // At the limit, owned videos are still admitted for free; a new one is refused.
+    await sql`with filled as (insert into "Nexus_source" (title, url) select 'filler', 'https://youtu.be/x' from generate_series(1, 9) returning id)
+      insert into "Nexus_user_source" (user_id, source_id) select 'uploader-a', id from filled`;
+    await expect(library.admitLibraryVideos("uploader-a", [ref.externalId, ref.externalId])).resolves.toEqual({ newIds: [], remaining: 0 });
+    await expect(library.admitLibraryVideos("uploader-a", [ref.externalId, "UF8uR6Z6KLc"])).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(library.admitLibraryVideos("uploader-a")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await sql`delete from "Nexus_user_source" where user_id = 'uploader-a' and source_id <> ${a.sourceId}`;
     await library.removeOwnedSource("uploader-a", a.sourceId);
     expect(await library.libraryVideoCapacity("uploader-a")).toMatchObject({ used: 0, remaining: 10, skipIds: [] });
     expect((await sql`select uploader_id from "Nexus_source" where id = ${a.sourceId}`)[0]?.uploader_id).toBe("uploader-a");
   });
 
-  it("enforces the browser count bound before quota and durably launches only selected owned queued items", async () => {
+  it("enforces the browser count bound and durably launches only selected owned queued items", async () => {
     const service = await import("~/server/imports/channel-import");
     const { runBrowserItem, completeImport } = await import("~/workflows/channel-import");
     const creator = { channelId: "UCAuUUnT6oDeKwE6v1NGQxug", author: "TED", handle: "@TED" };
     const videoIds = ["5e37ZT3SQbk", "fAo8NndhFTU", "oVWem9yjsLY", "oTupgrHS4GU", "K3XG7ndEq74", "qzcpdqdxeKo", "Wv9wTfGidXQ", "Gswo90kocHU", "SzNTvqvxswM", "UF8uR6Z6KLc", "qsXxckCbci0"];
     await expect(service.startBrowserImport("browser-owner", { scope: "@TED", creator, videoIds })).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(await sql`select * from "Nexus_daily_usage" where user_id = 'browser-owner'`).toHaveLength(0);
     const { jobId } = await service.startBrowserImport("browser-owner", { scope: "@TED", creator, videoIds: videoIds.slice(0, 2) });
     const job = await service.getChannelImport("browser-owner", jobId);
     if (!job) throw new Error("Job missing");
@@ -295,7 +303,6 @@ describe.skipIf(!connectionString)("source library in Postgres", () => {
     await service.reportBrowserCaptureFailure("browser-owner", jobId, item.id, "missing-captions");
     await service.retryFailedChannelImport("browser-owner", jobId);
     expect(providers.start).toHaveBeenCalledTimes(2);
-    expect((await sql`select count from "Nexus_daily_usage" where user_id = 'browser-owner'`)[0]?.count).toBe(1);
     for (const row of job.items) await service.reportBrowserCaptureFailure("browser-owner", jobId, row.id, "blocked");
     expect((await service.getChannelImport("browser-owner", jobId))?.status).toBe("completed");
     const events = providers.events.mock.calls.filter(([, event]) => event.event === "import_finished" && event.properties.import_id === jobId);

@@ -33,9 +33,31 @@ export function isActiveImport(status: ImportOverview["status"]): boolean {
   );
 }
 
+/** "1 video", "2 videos". */
+export function countLabel(count: number, noun: string): string {
+  return `${count} ${count === 1 ? noun : `${noun}s`}`;
+}
+
+/** Queued browser videos wait for Chrome to capture them; queued server videos wait for the worker. */
+export function queuedLabel(inputMode: ImportOverview["inputMode"]): string {
+  return inputMode === "browser" ? "Waiting for Chrome" : "Queued";
+}
+
+/**
+ * Poll while the server has work this page waits on. A browser job is idle while its videos wait
+ * for Chrome, so it polls only for an accepted upload, indexing, or its final completion.
+ */
+export function importNeedsPolling(
+  job: Pick<ImportOverview, "inputMode" | "status" | "summary">,
+  hasAcceptedUpload: boolean,
+): boolean {
+  if (!isActiveImport(job.status) || job.inputMode !== "browser") return isActiveImport(job.status);
+  return hasAcceptedUpload || job.summary.processing > 0 || job.summary.queued === 0;
+}
+
 export function importStatusLabel(job: ImportOverview): string {
   if (job.inputMode === "browser" && job.status === "processing") {
-    return job.summary.processing > 0 ? "Indexing" : "Waiting for Chrome";
+    return job.summary.queued > 0 && job.summary.processing === 0 ? queuedLabel("browser") : "Indexing";
   }
   if (job.status === "completed" && job.summary.failed > 0) {
     return "Completed with failures";

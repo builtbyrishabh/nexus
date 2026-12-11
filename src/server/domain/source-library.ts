@@ -3,6 +3,7 @@ import { and, desc, eq, or } from "drizzle-orm";
 import { env } from "~/env";
 import { db } from "~/server/db";
 import { source, userSource } from "~/server/db/schema";
+import { ImportRefusedError } from "~/server/domain/channel-import";
 import {
   isSharedSource,
   libraryCreatorHandle,
@@ -63,6 +64,20 @@ export async function libraryVideoCapacity(userId: string) {
   const used = new Set(rows.filter((row) => !row.shared).map((row) => row.videoId)).size;
   const limit = env.LIBRARY_VIDEO_LIMIT;
   return { limit, used, remaining: Math.max(0, limit - used), skipIds: [...new Set(rows.map((row) => row.videoId))] };
+}
+
+/**
+ * The one library-limit rule. Videos the user can already open are free; each new one takes a slot.
+ * Without `videoIds` (a channel not discovered yet) it needs one free slot. Returns the new IDs and
+ * the slots that were free, or throws a FORBIDDEN ImportRefusedError.
+ */
+export async function admitLibraryVideos(userId: string, videoIds?: readonly string[]) {
+  const capacity = await libraryVideoCapacity(userId);
+  const newIds = [...new Set(videoIds)].filter((id) => !capacity.skipIds.includes(id));
+  if (Math.max(newIds.length, videoIds ? 0 : 1) > capacity.remaining) {
+    throw new ImportRefusedError("FORBIDDEN", "Library video limit reached. Remove a video or see README #run-locally to raise the limit.");
+  }
+  return { newIds, remaining: capacity.remaining };
 }
 
 /** Reuse accessible content or a removed private upload without a provider lookup. */

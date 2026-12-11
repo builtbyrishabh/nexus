@@ -31,6 +31,7 @@ export function useBrowserImport(extensionId: string | null, userId: string | nu
   const retry = api.imports.retryFailures.useMutation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Item IDs whose upload Workflow accepted, per job; the page polls while any is still queued.
   const [accepted, setAccepted] = useState<Record<string, string[]>>({});
   const [discovery, setDiscovery] = useState<BrowserDiscovery | null>(null);
   const liveUser = useRef(userId);
@@ -42,15 +43,6 @@ export function useBrowserImport(extensionId: string | null, userId: string | nu
 
   async function refresh(jobId: string) {
     await Promise.all([utils.imports.byId.invalidate({ jobId }), utils.imports.list.invalidate(), utils.imports.capacity.invalidate(), utils.imports.sources.invalidate()]);
-  }
-
-  function observe(jobId: string, items: readonly { id: string; status: string }[]) {
-    setAccepted((current) => {
-      const previous = current[jobId];
-      if (!previous) return current;
-      const queued = previous.filter((id) => items.some((item) => item.id === id && item.status === "queued"));
-      return queued.length === previous.length ? current : { ...current, [jobId]: queued };
-    });
   }
 
   async function guarded(work: (active: () => boolean) => Promise<void>) {
@@ -89,7 +81,7 @@ export function useBrowserImport(extensionId: string | null, userId: string | nu
   }
 
   return {
-    busy, error, discovery, accepted, observe,
+    busy, error, discovery, accepted,
     clearDiscovery() { setDiscovery(null); setError(null); },
     resolveVideo(videoId: string, skipIds: string[]) {
       return guarded(async (active) => {
