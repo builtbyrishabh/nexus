@@ -10,7 +10,12 @@ import {
 } from "~/app/_components/chat-conversation";
 import { TooltipProvider } from "~/components/ui/tooltip";
 
-vi.mock("~/trpc/react", () => ({ api: { useUtils: () => ({}) } }));
+vi.mock("~/trpc/react", () => ({
+  api: {
+    useUtils: () => ({}),
+    imports: { sources: { useQuery: () => ({ data: { name: "Creator", videos: [{}, {}] } }) } },
+  },
+}));
 
 it("renders each answer using only its own completed searches", async () => {
   const messages: UIMessage[] = [
@@ -73,7 +78,8 @@ it("renders each answer using only its own completed searches", async () => {
   expect(html.match(/title="First video"/g)).toHaveLength(1);
   expect(html.match(/title="Second video"/g)).toHaveLength(1);
   expect(html).not.toContain('aria-label="Open source 2"');
-  expect(html).not.toContain("[1]");
+  expect(html.match(/\[1\]/g)).toHaveLength(2);
+  expect(html).toContain("Answers from 2 videos");
   expect(html).not.toContain("Thinking…");
 });
 
@@ -85,7 +91,7 @@ it("shows one Thinking indicator below an unanswered saved question", async () =
   }]);
 
   expect(errors).toEqual([]);
-  expect(html).toMatch(/Unanswered question.*role="status".*Thinking…/);
+  expect(html).toMatch(/Unanswered question.*From Creator’s videos.*role="status".*Thinking…/);
   expect(html.match(/Thinking…/g)).toHaveLength(1);
 });
 

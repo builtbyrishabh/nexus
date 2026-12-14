@@ -1,14 +1,14 @@
 "use client";
 
 import { type ChatStatus } from "ai";
+import { ArrowUp } from "lucide-react";
 import { useState } from "react";
 
+import { InputGroupAddon } from "~/components/ui/input-group";
 import { MAX_CHAT_TEXT_LENGTH } from "~/lib/chat-limits";
 
 import {
   PromptInput,
-  PromptInputBody,
-  PromptInputFooter,
   PromptInputSubmit,
   PromptInputTextarea,
 } from "~/components/ai-elements/prompt-input";
@@ -19,20 +19,18 @@ export function PromptBox({
   onStop,
   status = "ready",
   placeholder = "Ask a question…",
-  autoFocus,
 }: {
   onSubmit: (text: string) => void;
   onStop?: () => void;
   status?: ChatStatus;
   placeholder?: string;
-  autoFocus?: boolean;
 }) {
   const [text, setText] = useState("");
   const busy = status === "submitted" || status === "streaming";
 
   return (
     <PromptInput
-      className="rounded-2xl shadow-sm"
+      className="rounded-xl bg-card shadow-md shadow-foreground/5 [&>[data-slot=input-group]]:rounded-xl"
       onSubmit={({ text: submitted }) => {
         const value = submitted.trim();
         if (!value || busy) return;
@@ -40,20 +38,21 @@ export function PromptBox({
         setText("");
       }}
     >
-      <PromptInputBody>
-        <PromptInputTextarea
-          autoFocus={autoFocus}
-          disabled={busy}
-          value={text}
-          onChange={(event) => setText(event.currentTarget.value)}
-          placeholder={placeholder}
-          className="min-h-12 py-3 text-base"
-          maxLength={MAX_CHAT_TEXT_LENGTH}
-        />
-      </PromptInputBody>
-      <PromptInputFooter className="justify-end pt-0">
+      <PromptInputTextarea
+        aria-label={placeholder}
+        autoComplete="off"
+        readOnly={busy}
+        required
+        value={text}
+        onChange={(event) => setText(event.currentTarget.value)}
+        placeholder={placeholder}
+        className="min-h-14 px-4 py-4 text-base md:text-base"
+        maxLength={MAX_CHAT_TEXT_LENGTH}
+      />
+      <InputGroupAddon align="inline-end" className="self-end pr-3">
         {busy && onStop ? (
           <PromptInputSubmit
+            className="size-10.5 rounded-lg"
             type="button"
             status={status}
             onClick={onStop}
@@ -61,12 +60,14 @@ export function PromptBox({
           />
         ) : (
           <PromptInputSubmit
+            className="size-10.5 rounded-lg"
             status="ready"
-            disabled={!text.trim()}
             aria-label="Send message"
-          />
+          >
+            <ArrowUp aria-hidden="true" className="size-5" />
+          </PromptInputSubmit>
         )}
-      </PromptInputFooter>
+      </InputGroupAddon>
     </PromptInput>
   );
 }

@@ -156,3 +156,5 @@ contracts, retrieval pipeline, and tradeoffs live in [docs/ARCHITECTURE.md](docs
 ## License
 
 [MIT](LICENSE) © 2026 Rishabh Singh.
+
+Creator images in `public/creators/` belong to their owners and are excluded from the MIT license.

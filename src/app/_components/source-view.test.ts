@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  firstCreatorName,
   importStatusLabel,
   isActiveImport,
+  libraryCreator,
   type ImportOverview,
 } from "~/app/_components/source-view";
 
@@ -52,15 +52,45 @@ describe("source import view states", () => {
       ),
     ).toBe("Completed");
   });
+});
 
-  it("uses the first source with a usable creator name", () => {
+describe("libraryCreator", () => {
+  const video = {
+    id: "1",
+    title: "Video",
+    url: "https://youtu.be/UF8uR6Z6KLc",
+    author: "Alex Hormozi",
+    creatorHandle: "alexhormozi",
+    isPublic: true,
+    createdAt: new Date(),
+    publishedAt: new Date("2025-03-01"),
+  };
+
+  it("selects only the first named creator’s videos, newest first", () => {
+    const newer = { ...video, id: "2", publishedAt: new Date("2026-03-01") };
     expect(
-      firstCreatorName([
-        { author: null, creatorHandle: null },
-        { author: "", creatorHandle: "creator-handle" },
-        { author: "Later creator", creatorHandle: "later" },
+      libraryCreator([
+        { ...video, author: " ", creatorHandle: null },
+        video,
+        { ...video, creatorHandle: "another" },
+        newer,
       ]),
-    ).toBe("creator-handle");
-    expect(firstCreatorName([])).toBeUndefined();
+    ).toEqual({
+      name: video.author,
+      handle: "@alexhormozi",
+      portrait: "/creators/alexhormozi.jpg",
+      videos: [newer, video],
+    });
+    expect(libraryCreator([])).toBeNull();
+  });
+
+  it("omits channel IDs and reserves the portrait for public rows", () => {
+    const privateVideo = { ...video, isPublic: false };
+    expect(
+      libraryCreator([{ ...privateVideo, creatorHandle: "UC0123456789abcdefghijkl" }]),
+    ).toMatchObject({ handle: null, portrait: null });
+    expect(
+      libraryCreator([{ ...privateVideo, author: null, creatorHandle: "@creator" }]),
+    ).toMatchObject({ name: "@creator", handle: "@creator", portrait: null });
   });
 });
