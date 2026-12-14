@@ -182,7 +182,7 @@ describe("new YouTube import jobs", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     persistence.updatedRows.mockResolvedValue([]);
-    library.admit.mockResolvedValue({ newIds: [], remaining: 10 });
+    library.admit.mockResolvedValue({ newIds: [], remaining: 10, skipIds: [] });
     library.reuse.mockResolvedValue(undefined);
   });
 
@@ -231,16 +231,21 @@ describe("new YouTube import jobs", () => {
     expect(persistence.set).toHaveBeenCalledWith({ status: "failed", error: "step crashed" });
   });
 
-  it("bounds web channel discovery and refuses indexing when the library fills", async () => {
-    const externalId = "5e37ZT3SQbk";
+  it("spends the last free slots on new uploads and refuses indexing when the library fills", async () => {
+    const [owned, externalId, later] = ["UF8uR6Z6KLc", "5e37ZT3SQbk", "dQw4w9WgXcQ"];
     persistence.findJob.mockResolvedValue({ ...job, inputMode: "server", scope: "@TED" });
     const full = new ImportRefusedError("FORBIDDEN", "Library video limit reached");
-    library.admit.mockResolvedValueOnce({ newIds: [], remaining: 1 }).mockRejectedValue(full);
-    providers.discoverChannel.mockResolvedValue({ refs: [{ externalId }], creatorHandle: "TED" });
+    library.admit.mockResolvedValueOnce({ newIds: [], remaining: 1, skipIds: [owned] }).mockRejectedValue(full);
+    providers.discoverChannel.mockResolvedValue({ refs: [{ externalId: owned }, { externalId }, { externalId: later }], creatorHandle: "TED" });
     persistence.insertedItems.mockResolvedValueOnce([{ id: "item-1", externalId }]);
     persistence.updatedRows.mockResolvedValueOnce([{ jobId: job.id }]);
     await runChannelImport(job.id);
-    expect(providers.discoverChannel).toHaveBeenCalledWith("@TED", 1);
+    // The owned upload is free, so the one remaining slot goes to the newest new upload.
+    expect(providers.discoverChannel).toHaveBeenCalledWith("@TED", 3);
+    expect(persistence.values).toHaveBeenCalledWith([
+      { jobId: job.id, externalId: owned, position: 0 },
+      { jobId: job.id, externalId, position: 1 },
+    ]);
     expect(providers.ingestSource).not.toHaveBeenCalled();
     expect(persistence.set).toHaveBeenCalledWith({ status: "failed", error: "Library video limit reached" });
   });

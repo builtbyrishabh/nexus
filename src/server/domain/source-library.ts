@@ -69,7 +69,7 @@ export async function libraryVideoCapacity(userId: string) {
 /**
  * The one library-limit rule. Videos the user can already open are free; each new one takes a slot.
  * Without `videoIds` (a channel not discovered yet) it needs one free slot. Returns the new IDs and
- * the slots that were free, or throws a FORBIDDEN ImportRefusedError.
+ * the capacity it was checked against, or throws a FORBIDDEN ImportRefusedError.
  */
 export async function admitLibraryVideos(userId: string, videoIds?: readonly string[]) {
   const capacity = await libraryVideoCapacity(userId);
@@ -77,7 +77,7 @@ export async function admitLibraryVideos(userId: string, videoIds?: readonly str
   if (Math.max(newIds.length, videoIds ? 0 : 1) > capacity.remaining) {
     throw new ImportRefusedError("FORBIDDEN", "Library video limit reached. Remove a video or see README #run-locally to raise the limit.");
   }
-  return { newIds, remaining: capacity.remaining };
+  return { ...capacity, newIds };
 }
 
 /** Reuse accessible content or a removed private upload without a provider lookup. */

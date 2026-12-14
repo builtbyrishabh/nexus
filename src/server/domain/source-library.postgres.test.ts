@@ -271,7 +271,7 @@ describe.skipIf(!connectionString)("source library in Postgres", () => {
     // At the limit, owned videos are still admitted for free; a new one is refused.
     await sql`with filled as (insert into "Nexus_source" (title, url) select 'filler', 'https://youtu.be/x' from generate_series(1, 9) returning id)
       insert into "Nexus_user_source" (user_id, source_id) select 'uploader-a', id from filled`;
-    await expect(library.admitLibraryVideos("uploader-a", [ref.externalId, ref.externalId])).resolves.toEqual({ newIds: [], remaining: 0 });
+    await expect(library.admitLibraryVideos("uploader-a", [ref.externalId, ref.externalId])).resolves.toMatchObject({ newIds: [], remaining: 0 });
     await expect(library.admitLibraryVideos("uploader-a", [ref.externalId, "UF8uR6Z6KLc"])).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(library.admitLibraryVideos("uploader-a")).rejects.toMatchObject({ code: "FORBIDDEN" });
     await sql`delete from "Nexus_user_source" where user_id = 'uploader-a' and source_id <> ${a.sourceId}`;

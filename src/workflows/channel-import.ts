@@ -114,20 +114,23 @@ async function prepareImport(jobId: string): Promise<ImportWorkItem[] | undefine
   const target = parseYouTubeScope(job.scope);
   if (!target) throw new FatalError("The import has an invalid YouTube source");
 
-  const { remaining } = await admitLibraryVideos(job.userId, target.kind === "video" ? [target.id] : undefined)
+  const { remaining, skipIds } = await admitLibraryVideos(job.userId, target.kind === "video" ? [target.id] : undefined)
     .catch((error: unknown) => { throw error instanceof ImportRefusedError ? new FatalError(error.message) : error; });
   const discovered = target.kind === "video"
     ? { refs: [{ externalId: target.id }], creatorHandle: null }
-    : await discoverYoutubeChannel(job.scope, Math.min(CHANNEL_IMPORT_LIMIT, remaining));
+    : await discoverYoutubeChannel(job.scope, CHANNEL_IMPORT_LIMIT);
   if (discovered.refs.length === 0) {
     throw new FatalError("The channel has no discoverable videos");
   }
+  // Videos the user can already open are free; the remaining slots go to the newest new uploads.
+  const admitted = new Set(discovered.refs.map((ref) => ref.externalId).filter((id) => !skipIds.includes(id)).slice(0, remaining));
+  const refs = discovered.refs.filter((ref) => skipIds.includes(ref.externalId) || admitted.has(ref.externalId));
 
   return db.transaction(async (tx) => {
     const items = await tx
       .insert(channelImportItem)
       .values(
-        discovered.refs.map((ref, position) => ({
+        refs.map((ref, position) => ({
           jobId,
           externalId: ref.externalId,
           position,
