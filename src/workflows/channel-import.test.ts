@@ -1,5 +1,6 @@
 vi.mock("server-only", () => ({}));
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FatalError } from "workflow";
 
 const mockEnv = vi.hoisted(() => ({ SUPADATA_API_KEY: undefined as string | undefined }));
 vi.mock("~/env", () => ({ env: mockEnv }));
@@ -21,6 +22,55 @@ vi.mock("workflow", async (importOriginal) => ({
   ...(await importOriginal<typeof import("workflow")>()),
   createHook: workflow.createHook,
 }));
+
+const persistence = vi.hoisted(() => ({
+  findJob: vi.fn(),
+  set: vi.fn(),
+  values: vi.fn(),
+  insertedItems: vi.fn(),
+  updatedRows: vi.fn(),
+}));
+const providers = vi.hoisted(() => ({
+  discoverChannel: vi.fn(),
+  ingestSource: vi.fn(),
+}));
+
+vi.mock("~/server/db", () => {
+  const tx = {
+    insert: () => ({
+      values: (rows: unknown) => {
+        persistence.values(rows);
+        return {
+          onConflictDoNothing: () => ({ returning: persistence.insertedItems }),
+        };
+      },
+    }),
+    update: () => ({
+      set: (patch: unknown) => {
+        persistence.set(patch);
+        return { where: () => ({ returning: persistence.updatedRows }) };
+      },
+    }),
+  };
+  return {
+    db: {
+      ...tx,
+      query: {
+        channelImport: { findFirst: persistence.findJob },
+        channelImportItem: { findFirst: async () => undefined },
+      },
+      select: () => ({
+        from: () => ({ where: () => ({ orderBy: async () => [] }) }),
+      }),
+      transaction: async (work: (executor: typeof tx) => unknown) => work(tx),
+    },
+  };
+});
+vi.mock("~/server/ingest/youtube-loader", () => ({
+  discoverYoutubeChannel: providers.discoverChannel,
+  youtubeLoader: {},
+}));
+vi.mock("~/server/ingest/pipeline", () => ({ ingestSource: providers.ingestSource }));
 
 import { IN_FLIGHT } from "~/server/ingest/channel";
 import {
@@ -115,5 +165,47 @@ describe("channel import orchestration", () => {
 
     await expect(result).rejects.toThrow("could not record failure");
     expect(siblingFinished).toBe(true);
+  });
+});
+
+describe("new YouTube import jobs", () => {
+  const job = { id: "job-1", userId: "user-1", creatorHandle: null, startedAt: null };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    persistence.updatedRows.mockResolvedValue([]);
+  });
+
+  it("indexes just the requested video without discovering its channel", async () => {
+    const externalId = "5e37ZT3SQbk";
+    const ref = { kind: "youtube_video", externalId };
+    persistence.findJob.mockResolvedValue({ ...job, scope: `https://youtu.be/${externalId}` });
+    persistence.insertedItems.mockResolvedValueOnce([{ id: "item-1", externalId }]);
+    persistence.updatedRows.mockResolvedValueOnce([{ jobId: job.id }]);
+    providers.ingestSource.mockResolvedValueOnce({
+      status: "ingested", ref, title: "TED talk", sourceId: "source-1", chunks: 1,
+    });
+
+    await runChannelImport(job.id);
+
+    expect(providers.discoverChannel).not.toHaveBeenCalled();
+    expect(persistence.values).toHaveBeenCalledWith([{ jobId: job.id, externalId, position: 0 }]);
+    expect(persistence.set).toHaveBeenCalledWith({ status: "processing", creatorHandle: null });
+    expect(providers.ingestSource).toHaveBeenCalledExactlyOnceWith(
+      ref, expect.any(Object), { intent: "library-import", creatorHandle: undefined },
+    );
+    expect(persistence.values).toHaveBeenCalledWith({ userId: job.userId, sourceId: "source-1" });
+  });
+
+  it("fails a malformed saved scope without discovering or indexing anything", async () => {
+    persistence.findJob.mockResolvedValue({ ...job, scope: "https://example.com/video" });
+
+    await expect(runChannelImport(job.id)).rejects.toBeInstanceOf(FatalError);
+    expect(persistence.set).toHaveBeenCalledWith(expect.objectContaining({
+      status: "failed", error: "The import has an invalid YouTube source",
+    }));
+    expect(persistence.values).not.toHaveBeenCalled();
+    expect(providers.discoverChannel).not.toHaveBeenCalled();
+    expect(providers.ingestSource).not.toHaveBeenCalled();
   });
 });

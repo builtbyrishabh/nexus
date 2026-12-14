@@ -5,6 +5,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "~/server/db";
 import { chunk as chunkTable, source as sourceTable } from "~/server/db/schema";
 import type { NewChunk } from "~/server/db/schema";
+import { privateSourceMetadata } from "~/server/domain/source-access";
 import type {
   SourceLoader,
   SourceMeta,
@@ -24,7 +25,7 @@ export type IngestResult =
   | { status: "skipped"; ref: SourceRef; sourceId: string; title: string; reason: SkipReason }
   | { status: "failed"; ref: SourceRef; error: unknown };
 
-export type SkipReason = "stt-final" | "unchanged";
+export type SkipReason = "stt-final" | "unchanged" | "already-indexed";
 
 /** What the gates read from an existing `source` row. */
 type ExistingSource = {
@@ -145,14 +146,19 @@ async function repairMetadata(
 export async function ingestSource(
   ref: SourceRef,
   loader: SourceLoader,
-  opts?: { creatorHandle?: string },
+  opts?: { creatorHandle?: string; intent?: "library-import" },
 ): Promise<Exclude<IngestResult, { status: "failed" }>> {
+  const identity = and(
+    eq(sourceTable.kind, ref.kind),
+    eq(sourceTable.externalId, ref.externalId),
+  );
   const existing = await db.query.source.findFirst({
-    where: and(
-      eq(sourceTable.kind, ref.kind),
-      eq(sourceTable.externalId, ref.externalId),
-    ),
+    where: identity,
   });
+  const libraryImport = opts?.intent === "library-import";
+  if (libraryImport && existing) {
+    return { status: "skipped", ref, sourceId: existing.id, title: existing.title, reason: "already-indexed" };
+  }
 
   const sttFinal = provenanceGate(existing);
   if (existing && sttFinal) {
@@ -194,16 +200,15 @@ export async function ingestSource(
   const metadata: SourceProvenance = { provenance: transcript.provenance };
   if (transcript.sttProvider) metadata.sttProvider = transcript.sttProvider;
 
-  // Atomic swap: upsert the source (hash included), replace its chunks. The new hash is only
-  // durable once every replacement row is in — no window where the hash is ahead of the data.
-  // Only carry the creator tag when one was supplied, so a re-ingest without `--creator` never
-  // nulls a handle set on a prior run (the tag is the tenancy scope, not per-transcript content).
-  const creatorTag = opts?.creatorHandle
-    ? { creatorHandle: opts.creatorHandle }
+  const creatorHandle = opts?.creatorHandle ?? (libraryImport ? meta.creatorHandle : undefined);
+  const creatorTag = creatorHandle
+    ? { creatorHandle }
     : {};
+  const identityColumns = [sourceTable.kind, sourceTable.externalId];
 
-  const result = await db.transaction(async (tx) => {
-    const [saved] = await tx
+  // A library import may reuse canonical content. Only intentional re-indexing can replace it.
+  return db.transaction(async (tx): Promise<Exclude<IngestResult, { status: "failed" }>> => {
+    const insert = tx
       .insert(sourceTable)
       .values({
         kind: meta.kind,
@@ -213,24 +218,31 @@ export async function ingestSource(
         author: meta.author,
         publishedAt: meta.publishedAt,
         contentHash,
-        metadata,
+        metadata: libraryImport ? { ...metadata, ...privateSourceMetadata } : metadata,
         ...creatorTag,
-      })
-      .onConflictDoUpdate({
-        target: [sourceTable.kind, sourceTable.externalId],
-        set: {
-          // A lookup outage during a transcript change must not undo a known title or author.
-          title: sql`case when excluded.title = excluded.external_id then ${sourceTable.title} else excluded.title end`,
-          url: meta.url,
-          author: sql`coalesce(excluded.author, ${sourceTable.author})`,
-          contentHash,
-          metadata,
-          ...creatorTag,
-        },
-      })
-      .returning();
+      });
+    const [saved] = libraryImport
+      ? await insert.onConflictDoNothing({ target: identityColumns }).returning()
+      : await insert.onConflictDoUpdate({
+          target: identityColumns,
+          set: {
+            // Keep known titles and authors through a lookup outage.
+            title: sql`case when excluded.title = excluded.external_id then ${sourceTable.title} else excluded.title end`,
+            url: meta.url,
+            author: sql`coalesce(excluded.author, ${sourceTable.author})`,
+            contentHash,
+            metadata: sql`coalesce(${sourceTable.metadata}, '{}'::jsonb) || excluded.metadata`,
+            ...creatorTag,
+          },
+        }).returning();
 
-    const sourceId = saved!.id;
+    if (!saved) {
+      const winner = await tx.query.source.findFirst({ where: identity });
+      if (!winner) throw new Error("The indexed source could not be loaded");
+      return { status: "skipped", ref, sourceId: winner.id, title: winner.title, reason: "already-indexed" };
+    }
+
+    const sourceId = saved.id;
 
     await tx.delete(chunkTable).where(eq(chunkTable.sourceId, sourceId));
 
@@ -251,11 +263,8 @@ export async function ingestSource(
       await tx.insert(chunkTable).values(rows.slice(i, i + BATCH));
     }
 
-    return { sourceId, title: saved!.title, chunks: rows.length };
+    return { status: "ingested", ref, sourceId, title: saved.title, chunks: rows.length };
   });
-
-  // The saved title, not `meta.title`: the upsert keeps a known title over a lookup placeholder.
-  return { status: "ingested", ref, sourceId: result.sourceId, title: result.title, chunks: result.chunks };
 }
 
 /** A video is just a video: accepts a video ID or any YouTube URL, never widens to the channel. */

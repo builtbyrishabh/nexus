@@ -60,7 +60,7 @@ export function toSeconds(transcript: TranscriptEntry[]): Segment[] {
   }));
 }
 
-type VideoMeta = Partial<Pick<SourceMeta, "title" | "author">>;
+type VideoMeta = Pick<Partial<SourceMeta>, "title" | "author" | "creatorHandle">;
 
 /**
  * Title and author, free when possible. oEmbed answers 401 for videos whose owner disabled
@@ -73,7 +73,11 @@ async function fetchMeta(videoId: string, url: string): Promise<VideoMeta> {
   const fallback = env.SUPADATA_API_KEY
     ? await fetchSupadataMeta(url, env.SUPADATA_API_KEY)
     : await innertubeMeta(videoId);
-  return { title: oembed.title ?? fallback?.title, author: oembed.author ?? fallback?.author };
+  return {
+    title: oembed.title ?? fallback?.title,
+    author: oembed.author ?? fallback?.author,
+    creatorHandle: oembed.creatorHandle,
+  };
 }
 
 async function oembedMeta(url: string): Promise<VideoMeta> {
@@ -83,8 +87,16 @@ async function oembedMeta(url: string): Promise<VideoMeta> {
       { signal: AbortSignal.timeout(10_000) },
     );
     if (!res.ok) return {};
-    const data = (await res.json()) as { title?: unknown; author_name?: unknown };
-    return { title: metaText(data.title), author: metaText(data.author_name) };
+    const data = (await res.json()) as { title?: unknown; author_name?: unknown; author_url?: unknown };
+    const authorUrl = metaText(data.author_url);
+    const creator = authorUrl ? parseYouTubeScope(authorUrl) : null;
+    return {
+      title: metaText(data.title),
+      author: metaText(data.author_name),
+      creatorHandle: creator?.kind === "channel-url"
+        ? creatorHandleFromUrl(creator.url)
+        : undefined,
+    };
   } catch {
     return {};
   }
@@ -292,17 +304,20 @@ export function creatorHandleOf(
   vanityUrl: string | undefined,
   channelId: string,
 ): string {
-  if (vanityUrl) {
+  const creator = vanityUrl ? parseYouTubeScope(vanityUrl) : null;
+  return (creator?.kind === "channel-url" && creatorHandleFromUrl(creator.url)) || channelId;
+}
+
+function creatorHandleFromUrl(url: URL): string | undefined {
+  const [, prefix, id] = url.pathname.split("/");
+  if (prefix === "channel") return id;
+  if (prefix?.startsWith("@")) {
     try {
-      const segment = new URL(vanityUrl).pathname.split("/").filter(Boolean)[0];
-      if (segment?.startsWith("@") && segment.length > 1) {
-        return decodeURIComponent(segment.slice(1)).toLowerCase();
-      }
+      return decodeURIComponent(prefix.slice(1)).toLowerCase();
     } catch {
-      // External metadata can be malformed; the stable channel id remains valid.
+      return undefined;
     }
   }
-  return channelId;
 }
 
 async function* discoverVideos(
@@ -383,6 +398,7 @@ export const youtubeLoader: SourceLoader = {
       title: meta.title ?? videoId,
       url,
       author: meta.author,
+      creatorHandle: meta.creatorHandle,
     };
   },
 };

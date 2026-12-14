@@ -6,7 +6,6 @@ import { db } from "~/server/db";
 const service = vi.hoisted(() => ({
   get: vi.fn(),
   list: vi.fn(),
-  preview: vi.fn(),
   retry: vi.fn(),
   start: vi.fn(),
 }));
@@ -19,7 +18,6 @@ const quota = vi.hoisted(() => ({ consume: vi.fn() }));
 vi.mock("~/server/imports/channel-import", () => ({
   getChannelImport: service.get,
   listChannelImports: service.list,
-  previewChannelImport: service.preview,
   retryFailedChannelImport: service.retry,
   startChannelImport: service.start,
   ImportNotFoundError: class ImportNotFoundError extends Error {},
@@ -49,28 +47,15 @@ describe("imports router ownership boundary", () => {
     quota.consume.mockResolvedValue(true);
   });
 
-  it("previews a trimmed scope before starting work", async () => {
-    service.preview.mockResolvedValue({
-      channelId: "UC123",
-      creatorHandle: "creator",
-      displayName: "Creator",
-      importLimit: 3,
-    });
-
-    await expect(caller("user-a").preview({ scope: " @creator " })).resolves.toMatchObject({
-      channelId: "UC123",
-    });
-    expect(service.preview).toHaveBeenCalledWith("@creator");
-  });
-
   it.each([
     "https://www.youtube.com/@creator/videos",
     "UC0123456789abcdefghijkl",
     "UF8uR6Z6KLc",
     "https://youtu.be/UF8uR6Z6KLc?t=65",
   ])("accepts a supported YouTube scope", async (scope) => {
-    await caller("user-a").preview({ scope });
-    expect(service.preview).toHaveBeenCalledWith(scope);
+    service.start.mockResolvedValueOnce({ jobId });
+    await expect(caller("user-a").start({ scope })).resolves.toEqual({ jobId });
+    expect(service.start).toHaveBeenCalledWith("user-a", scope);
   });
 
   it.each([
@@ -82,11 +67,9 @@ describe("imports router ownership boundary", () => {
     "https://www.youtube.com/playlist?list=PLxyz",
     "https://www.youtube.com/shorts/too-short",
     `@${"x".repeat(500)}`,
-  ])("rejects invalid scopes before preview or import work", async (scope) => {
+  ])("rejects invalid scopes before import work", async (scope) => {
     const user = caller("user-a");
-    await expect(user.preview({ scope })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(user.start({ scope })).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    expect(service.preview).not.toHaveBeenCalled();
     expect(service.start).not.toHaveBeenCalled();
     expect(quota.consume).not.toHaveBeenCalled();
   });

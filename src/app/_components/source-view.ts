@@ -36,15 +36,20 @@ export function libraryCreator(sources: RouterOutputs["imports"]["sources"]) {
     const videos = sources
       .filter((video) => creatorKey(video) === key)
       .sort((a, b) => (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0));
+    const hasPublicVideos = videos.some((video) => video.isPublic);
     return {
       name,
       handle,
-      portrait: source.isPublic ? "/creators/alexhormozi.jpg" : null,
+      portrait: hasPublicVideos ? "/creators/alexhormozi.jpg" : null,
+      hasPublicVideos,
       videos,
     };
   }
   return null;
 }
+
+/** Library imports skip only videos Nexus already indexed, so name skips for the reuse. */
+export const ALREADY_INDEXED_LABEL = "already indexed";
 
 export function isActiveImport(status: ImportOverview["status"]): boolean {
   return activeImportStatuses.includes(

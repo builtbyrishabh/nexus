@@ -79,18 +79,33 @@ describe("libraryCreator", () => {
       name: video.author,
       handle: "@alexhormozi",
       portrait: "/creators/alexhormozi.jpg",
+      hasPublicVideos: true,
       videos: [newer, video],
     });
     expect(libraryCreator([])).toBeNull();
   });
 
-  it("omits channel IDs and reserves the portrait for public rows", () => {
+  it("keeps the public catalog presentation when the newest video is private", () => {
+    const newest = {
+      ...video,
+      id: "2",
+      isPublic: false,
+      publishedAt: new Date("2026-03-01"),
+    };
+    expect(libraryCreator([newest, video])).toMatchObject({
+      portrait: "/creators/alexhormozi.jpg",
+      hasPublicVideos: true,
+      videos: [newest, video],
+    });
+  });
+
+  it("omits channel IDs and leaves private-only groups without a portrait", () => {
     const privateVideo = { ...video, isPublic: false };
     expect(
       libraryCreator([{ ...privateVideo, creatorHandle: "UC0123456789abcdefghijkl" }]),
-    ).toMatchObject({ handle: null, portrait: null });
+    ).toMatchObject({ handle: null, portrait: null, hasPublicVideos: false });
     expect(
       libraryCreator([{ ...privateVideo, author: null, creatorHandle: "@creator" }]),
-    ).toMatchObject({ name: "@creator", handle: "@creator", portrait: null });
+    ).toMatchObject({ name: "@creator", handle: "@creator", portrait: null, hasPublicVideos: false });
   });
 });

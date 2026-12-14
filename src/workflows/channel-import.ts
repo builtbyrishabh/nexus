@@ -3,11 +3,11 @@ import { createHook, FatalError, getWorkflowMetadata } from "workflow";
 
 import { captureEvent } from "~/server/telemetry";
 import { env } from "~/env";
+import { parseYouTubeScope } from "~/lib/youtube-url";
 import { db } from "~/server/db";
 import {
   channelImport,
   channelImportItem,
-  source,
 } from "~/server/db/schema";
 import {
   CHANNEL_IMPORT_LIMIT,
@@ -50,7 +50,7 @@ export async function settleImportItems(
   }
 }
 
-/** Durable orchestration: discover once, then settle videos in groups of three. */
+/** Persist the selected uploads once and settle each item independently. */
 export async function runChannelImport(jobId: string): Promise<void> {
   "use workflow";
 
@@ -107,7 +107,12 @@ async function prepareImport(jobId: string): Promise<ImportWorkItem[]> {
     .set({ status: "discovering", startedAt: job.startedAt ?? new Date() })
     .where(eq(channelImport.id, jobId));
 
-  const discovered = await discoverYoutubeChannel(job.scope, CHANNEL_IMPORT_LIMIT);
+  const target = parseYouTubeScope(job.scope);
+  if (!target) throw new FatalError("The import has an invalid YouTube source");
+
+  const discovered = target.kind === "video"
+    ? { refs: [{ externalId: target.id }], creatorHandle: null }
+    : await discoverYoutubeChannel(job.scope, CHANNEL_IMPORT_LIMIT);
   if (discovered.refs.length === 0) {
     throw new FatalError("The channel has no discoverable videos");
   }
@@ -169,17 +174,12 @@ async function processImportVideo(item: ImportWorkItem): Promise<void> {
 
   try {
     const outcome = await ingestSource(ref, youtubeLoader, {
-      ...(job.creatorHandle ? { creatorHandle: job.creatorHandle } : {}),
+      intent: "library-import",
+      creatorHandle: job.creatorHandle ?? undefined,
     });
 
     await db.transaction(async (tx) => {
       await attachSourceToUser(job.userId, outcome.sourceId, tx);
-      if (job.creatorHandle) {
-        await tx
-          .update(source)
-          .set({ creatorHandle: job.creatorHandle })
-          .where(eq(source.id, outcome.sourceId));
-      }
       await tx
         .update(channelImportItem)
         .set({

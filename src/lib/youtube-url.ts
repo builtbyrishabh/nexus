@@ -1,5 +1,3 @@
-import { z } from "zod";
-
 /** A bare YouTube video ID, as it appears in `watch?v=`. */
 export const youtubeVideoId = /^[A-Za-z0-9_-]{11}$/;
 export const channelId = /^UC[A-Za-z0-9_-]{22}$/;
@@ -52,14 +50,6 @@ export function parseYouTubeScope(input: string): YouTubeScope | null {
   return id && youtubeVideoId.test(id) ? { kind: "video", id, url } : null;
 }
 
-export const youTubeScopeSchema = z.string().trim()
-  .min(1, "Enter a YouTube source.")
-  .max(500, "Enter a YouTube source of 500 characters or fewer.")
-  .refine(
-    (value) => parseYouTubeScope(value) !== null,
-    "Enter a YouTube channel URL, @handle, channel ID, or video.",
-  );
-
 /** Only verified HTTPS video links can supply media or outbound destinations. */
 export function youTubeVideoId(value: string): string | null {
   const scope = parseYouTubeScope(value);
@@ -77,4 +67,16 @@ export function youTubeThumbnail(id: string, size: "hqdefault" | "maxresdefault"
 export function youTubeEmbedUrl(id: string, startSec?: number) {
   const start = startSec === undefined ? "" : `start=${Math.floor(startSec)}&`;
   return `https://www.youtube-nocookie.com/embed/${id}?${start}autoplay=1`;
+}
+
+/** Keep only the source identity when handing a tab to Nexus or a provider. */
+export function canonicalYouTubeUrl(input: string): string | null {
+  const scope = parseYouTubeScope(input);
+  if (!scope) return null;
+  if (scope.kind === "video") return `https://www.youtube.com/watch?v=${scope.id}`;
+  if (scope.kind === "channel-id") return `https://www.youtube.com/channel/${scope.id}`;
+
+  const segments = scope.url.pathname.split("/");
+  const path = segments[1]?.startsWith("@") ? segments.slice(0, 2) : segments.slice(0, 3);
+  return `https://www.youtube.com${path.join("/")}`;
 }
