@@ -208,8 +208,9 @@ describe("new YouTube import jobs", () => {
   });
 
   it("browser jobs bypass batch discovery/finalization and use a capture-only loader after one claim", async () => {
-    const capture = { videoId: "5e37ZT3SQbk", title: "TED", author: "TED", channelId: "UCAuUUnT6oDeKwE6v1NGQxug", handle: "@TED", durationSec: 984, segments: [{ text: "caption", startSec: 1, endSec: 2 }] };
-    persistence.findJob.mockResolvedValue({ ...job, inputMode: "browser" });
+    // A capture carries no creator URL; the creator comes from the job saved at start.
+    const capture = { videoId: "5e37ZT3SQbk", title: "TED", author: "TED", channelId: "UCAuUUnT6oDeKwE6v1NGQxug", durationSec: 984, segments: [{ text: "caption", startSec: 1, endSec: 2 }] };
+    persistence.findJob.mockResolvedValue({ ...job, inputMode: "browser", creatorHandle: "ted" });
     await runChannelImport(job.id);
     expect(persistence.set).not.toHaveBeenCalled();
     expect(providers.discoverChannel).not.toHaveBeenCalled();

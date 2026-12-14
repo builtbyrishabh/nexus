@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
-import { pickCaptionTrack, parseCaptionXml, fetchInYouTube, selectLatestVideos, videosPage } from "./youtube";
+import { pickCaptionTrack, parseCaptionXml, fetchInYouTube, resolveYouTubeVideo, selectLatestVideos, videosPage } from "./youtube";
 import { captureSchema, browserResponseSchema } from "../src/lib/browser-import";
 
 const capture = {
   videoId: "5e37ZT3SQbk", title: "A talk", author: "TED", channelId: "UCAuUUnT6oDeKwE6v1NGQxug", durationSec: 984,
   segments: [{ text: "First", startSec: 3.96, endSec: 8.52 }, { text: ">> applause", startSec: 983.166, endSec: 985.186 }],
 };
+const { segments: _segments, ...video } = capture;
 
 const track = (languageCode: string, kind?: string) => ({ languageCode, kind, baseUrl: "https://www.youtube.com/api/timedtext" });
 
@@ -16,7 +17,6 @@ describe("browser caption contract", () => {
       { text: "So & Reed > 'AI'", startSec: 3.96, endSec: 8.52 },
     ]);
     expect(captureSchema.parse(capture).segments.at(-1)?.endSec).toBe(985.186);
-    const { segments: _segments, ...video } = capture;
     for (const response of [
       { ok: true, type: "capture", capture }, { ok: true, type: "resolve", video },
       { ok: true, type: "discover", discovery: { creator: video, videoIds: [capture.videoId], skipped: 0, exhausted: true } },
@@ -36,6 +36,34 @@ describe("browser caption contract", () => {
       fetch.mockResolvedValueOnce(new Response("not JSON"));
       await expect(fetchInYouTube(input)).resolves.toEqual({ ok: false, error: "parse" });
     } finally { fetch.mockRestore(); }
+  });
+
+  // Keys of a live IOS `videoDetails` (no handle) and no `microformat`: the real producer's shape.
+  const iosPlayer = {
+    playabilityStatus: { status: "OK" },
+    videoDetails: {
+      videoId: capture.videoId, title: capture.title, author: capture.author, channelId: capture.channelId,
+      lengthSeconds: "984", allowRatings: true, isCrawlable: true, isLiveContent: false, isOwnerViewing: false,
+      isPrivate: false, isTvfilmVideo: false, isUnpluggedCorpus: false, keywords: [], shortDescription: "",
+      thumbnail: { thumbnails: [] }, viewCount: "1",
+    },
+  };
+  const atTed = () => Response.json({ author_url: "https://www.youtube.com/@TED" });
+  it.each([
+    { name: "oEmbed names the @handle", oembed: atTed, player: () => Response.json(iosPlayer), expected: { ...video, channelUrl: "https://www.youtube.com/@TED" } },
+    { name: "oEmbed refuses (embedding disabled)", oembed: () => new Response("Unauthorized", { status: 401 }), player: () => Response.json(iosPlayer), expected: video },
+    { name: "the player is blocked", oembed: atTed, player: () => new Response("blocked", { status: 403 }), expected: expect.objectContaining({ code: "blocked" }) },
+  ])("resolves a video's creator when $name", async ({ oembed, player, expected }) => {
+    vi.stubGlobal("chrome", {
+      tabs: { query: async () => [{ id: 1 }] },
+      scripting: {
+        executeScript: async ({ func, args }: { func: (...input: unknown[]) => unknown; args: unknown[] }) => [{ result: await func(...args) }],
+      },
+    });
+    vi.stubGlobal("fetch", async (url: string) => url.includes("/oembed?") ? oembed() : player());
+    try {
+      expect(await resolveYouTubeVideo(capture.videoId).catch((error: unknown) => error)).toEqual(expected);
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("enforces timing, field, segment-count and serialized UTF-8 bounds", () => {

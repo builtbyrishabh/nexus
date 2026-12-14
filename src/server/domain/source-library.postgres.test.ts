@@ -276,7 +276,8 @@ describe.skipIf(!connectionString)("source library in Postgres", () => {
   it("enforces the browser count bound and durably launches only selected owned queued items", async () => {
     const service = await import("~/server/imports/channel-import");
     const { runBrowserItem, completeImport } = await import("~/workflows/channel-import");
-    const creator = { channelId: "UCAuUUnT6oDeKwE6v1NGQxug", author: "TED", handle: "@TED" };
+    // Shaped like the extension's resolve/discovery: YouTube's own channel URL, as oEmbed and ownerUrls send it.
+    const creator = { channelId: "UCAuUUnT6oDeKwE6v1NGQxug", author: "TED", channelUrl: "http://www.youtube.com/@TED" };
     const videoIds = ["5e37ZT3SQbk", "fAo8NndhFTU", "oVWem9yjsLY", "oTupgrHS4GU", "K3XG7ndEq74", "qzcpdqdxeKo", "Wv9wTfGidXQ", "Gswo90kocHU", "SzNTvqvxswM", "UF8uR6Z6KLc", "qsXxckCbci0"];
     await expect(service.startBrowserImport("browser-owner", { scope: "@TED", creator, videoIds })).rejects.toMatchObject({ code: "FORBIDDEN" });
     const { jobId } = await service.startBrowserImport("browser-owner", { scope: "@TED", creator, videoIds: videoIds.slice(0, 2) });
@@ -284,7 +285,7 @@ describe.skipIf(!connectionString)("source library in Postgres", () => {
     if (!job) throw new Error("Job missing");
     expect((await sql`select creator_handle from "Nexus_channel_import" where id = ${jobId}`)[0]?.creator_handle).toBe("ted");
     const item = job.items[0]!;
-    const capture = { ...creator, videoId: item.videoId, title: "A browser capture", durationSec: 984, segments: [{ text: "Captions", startSec: 3.96, endSec: 8.52 }] };
+    const capture = { channelId: creator.channelId, author: creator.author, videoId: item.videoId, title: "A browser capture", durationSec: 984, segments: [{ text: "Captions", startSec: 3.96, endSec: 8.52 }] };
     providers.start.mockResolvedValue({ runId: "browser-run" });
     await expect(service.uploadBrowserCapture("other", jobId, item.id, capture)).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(service.uploadBrowserCapture("browser-owner", jobId, item.id, { ...capture, videoId: "UF8uR6Z6KLc" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
@@ -293,6 +294,12 @@ describe.skipIf(!connectionString)("source library in Postgres", () => {
     expect((await service.getChannelImport("browser-owner", jobId))?.items[0]?.status).toBe("queued");
     await service.uploadBrowserCapture("browser-owner", jobId, item.id, capture);
     expect(providers.start).toHaveBeenLastCalledWith(runBrowserItem, [jobId, item.id, capture]);
+    // The accepted run indexes a private copy under the job's creator, as one `ted` creator.
+    await runBrowserItem(jobId, item.id, capture);
+    expect(await sql`select creator_handle, metadata->>'visibility' as visibility from "Nexus_source" where id = (select source_id from "Nexus_channel_import_item" where id = ${item.id})`)
+      .toEqual([{ creator_handle: "ted", visibility: "private" }]);
+    expect((await library.loadSourceLibrary("browser-owner")).allowedCreators).toEqual([{ handle: "ted", displayName: "TED" }]);
+    expect((await library.loadSourceLibrary(otherMember)).allowedCreators).not.toContainEqual(expect.objectContaining({ handle: "ted" }));
     await sql`update "Nexus_channel_import_item" set status = 'processing' where id = ${item.id}`;
     expect(await service.uploadBrowserCapture("browser-owner", jobId, item.id, capture)).toEqual({ status: "processing" });
     await service.reportBrowserCaptureFailure("browser-owner", jobId, item.id, "blocked");
