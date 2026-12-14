@@ -135,6 +135,23 @@ async function repairMetadata(
 }
 
 /**
+ * Intentional catalog ingest publishes the canonical row and applies its creator tag even when the
+ * transcript is unchanged, as the re-indexing upsert does. No chunk is touched, and an already
+ * published, tagged row is not written.
+ */
+async function publishCatalogRow(row: typeof sourceTable.$inferSelect, creatorHandle: string | undefined) {
+  const retag = creatorHandle !== undefined && creatorHandle !== row.creatorHandle;
+  if (row.metadata?.visibility !== privateSourceMetadata.visibility && !retag) return;
+  await db
+    .update(sourceTable)
+    .set({
+      metadata: sql`coalesce(${sourceTable.metadata}, '{}'::jsonb) - 'visibility'`,
+      ...(retag && { creatorHandle }),
+    })
+    .where(eq(sourceTable.id, row.id));
+}
+
+/**
  * Ingest one source end-to-end, idempotently, without naming a source kind. Gates run
  * cheapest first (provenance, then hash); only then `loadMeta -> chunk -> contextualize ->
  * embed -> upsert`.
@@ -166,8 +183,10 @@ export async function ingestSource(
     return { status: "skipped", ref, sourceId: existing.id, title: existing.title, reason: "already-indexed" };
   }
 
+  // Past this point an existing row is the catalog's canonical row (library imports returned above).
   const sttFinal = provenanceGate(existing);
   if (existing && sttFinal) {
+    await publishCatalogRow(existing, opts?.creatorHandle);
     const title = await repairMetadata(existing, ref, loader);
     return { status: "skipped", ref, sourceId: existing.id, title, reason: sttFinal };
   }
@@ -177,6 +196,7 @@ export async function ingestSource(
 
   const unchanged = hashGate(existing, contentHash);
   if (existing && unchanged) {
+    await publishCatalogRow(existing, opts?.creatorHandle);
     const title = await repairMetadata(existing, ref, loader);
     return { status: "skipped", ref, sourceId: existing.id, title, reason: unchanged };
   }

@@ -240,8 +240,15 @@ describe.skipIf(!connectionString)("source library in Postgres", () => {
       async loadMeta() { return { ...ref, title: text, author: "TED", url: `https://www.youtube.com/watch?v=${ref.externalId}` }; },
       async loadTranscript() { return { provenance: "captions", segments: [{ text, startSec: 1, endSec: 2 }] }; },
     };
-    // A web library import saves the canonical row first, private; catalog ingest then publishes it.
+    // A web library import saves the canonical row first, private; catalog ingest then publishes it,
+    // even with an unchanged transcript.
     const canonical = await ingestSource(ref, loader, { intent: "library-import" });
+    expect(await ingestSource(ref, loader, { creatorHandle: PUBLIC_CREATOR_HANDLE })).toMatchObject({ sourceId: canonical.sourceId, status: "skipped" });
+    expect(await sql`select creator_handle, metadata->>'visibility' as visibility from "Nexus_source" where id = ${canonical.sourceId}`)
+      .toEqual([{ creator_handle: PUBLIC_CREATOR_HANDLE, visibility: null }]);
+    expect((await library.loadSourceLibrary("guest_catalog")).allowedCreators).toEqual([{ handle: PUBLIC_CREATOR_HANDLE, displayName: "TED" }]);
+    // Untag it so the rest of this suite counts this video as private library content.
+    await sql`update "Nexus_source" set creator_handle = null where id = ${canonical.sourceId}`;
     text = "Canonical updated";
     expect((await ingestSource(ref, loader)).sourceId).toBe(canonical.sourceId);
     text = "Uploader A private";
