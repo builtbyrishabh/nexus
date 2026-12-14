@@ -1,7 +1,6 @@
 import { TRPCError } from "@trpc/server";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import SuperJSON from "superjson";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { db } from "~/server/db";
 import { ImportRefusedError } from "~/server/domain/channel-import";
@@ -37,7 +36,13 @@ vi.mock("~/server/domain/source-library", () => ({
   removeOwnedSource: library.remove,
 }));
 vi.mock("~/server/usage-quota", () => ({ consumeDailyQuota: quota.consume }));
+// The HTTP route serves just this router, as user-a, with telemetry off.
+vi.mock("~/server/api/root", async () => ({ appRouter: (await import("~/server/api/routers/imports")).importsRouter }));
+vi.mock("~/server/viewer", () => ({ getViewer: async () => viewer("user-a") }));
+vi.mock("next/server", () => ({ after: vi.fn() }));
+vi.mock("server-only", () => ({}));
 
+import { POST } from "~/app/api/trpc/[trpc]/route";
 import { importsRouter } from "~/server/api/routers/imports";
 import { UNEXPECTED_ERROR_MESSAGE } from "~/server/api/trpc";
 const jobId = "00000000-0000-4000-8000-000000000032";
@@ -257,22 +262,17 @@ describe("imports router ownership boundary", () => {
   ])("sends $status with the message a user may see over HTTP", async ({ thrown, status, message }) => {
     service.failure.mockRejectedValue(thrown);
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const response = await fetchRequestHandler({
-      endpoint: "/api/trpc",
-      router: importsRouter,
-      createContext: () => ({ db, viewer: viewer("user-a"), headers: new Headers() }),
-      req: new Request("http://localhost/api/trpc/captureFailed", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(SuperJSON.serialize({ jobId, itemId: "00000000-0000-4000-8000-000000000033", error: "blocked" })),
-      }),
-    });
+    onTestFinished(() => log.mockRestore());
+    const response = await POST(new Request("http://localhost/api/trpc/captureFailed", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(SuperJSON.serialize({ jobId, itemId: "00000000-0000-4000-8000-000000000033", error: "blocked" })),
+    }));
 
     // tRPC adds the stack (and so the original message) only outside production.
     expect(response.status).toBe(status);
     expect(await response.json()).toMatchObject({ error: { json: { message } } });
-    // Only the unexpected failure is logged, with its original error.
+    // Only the unexpected failure is logged, once, with its original error.
     expect(log.mock.calls).toEqual(status === 500 ? [[expect.any(String), dbFailure]] : []);
-    log.mockRestore();
   });
 });

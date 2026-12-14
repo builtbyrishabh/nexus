@@ -46,10 +46,9 @@ export const UNEXPECTED_ERROR_MESSAGE = "Something went wrong on our side. Try a
 const t = initTRPC.context<typeof createTRPCContext>().create({
   transformer: superjson,
   // No procedure throws INTERNAL_SERVER_ERROR on purpose, so its message is internals (SQL and
-  // params): the client gets one generic line and the original stays in the server log.
-  errorFormatter({ shape, error, path }) {
+  // params): the client gets one generic line. The HTTP route's onError logs the original.
+  errorFormatter({ shape, error }) {
     const unexpected = error.code === "INTERNAL_SERVER_ERROR";
-    if (unexpected) console.error(`[trpc] ${path ?? "<no-path>"} failed`, error.cause ?? error);
     return {
       ...shape,
       message: unexpected ? UNEXPECTED_ERROR_MESSAGE : shape.message,
