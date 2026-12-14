@@ -4,10 +4,12 @@ import { api } from "~/trpc/react";
 
 export type LibraryCreator = NonNullable<ReturnType<typeof libraryCreator>>;
 
+/** Read the same creator and video selection on the landing and in chat. */
 export function useLibraryCreator() {
   return api.imports.sources.useQuery(undefined, { select: libraryCreator });
 }
 
+/** Show the creator’s portrait with initials as a fallback. */
 export function CreatorAvatar({
   creator,
   className,
@@ -29,6 +31,7 @@ export function CreatorAvatar({
   );
 }
 
+/** Clarify the project’s relationship to the featured creator. */
 export function CreatorDisclaimer({ name }: { name: string }) {
   return (
     <footer className="py-3.5 text-center text-xs font-medium text-muted-foreground">

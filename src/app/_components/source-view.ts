@@ -24,7 +24,12 @@ export function creatorKey(source: {
   return "unknown";
 }
 
-/** Select the same creator group as the library tabs, newest publication first. */
+/** Format library counts consistently across chat and the source list. */
+export function videoCount(count: number) {
+  return `${count} ${count === 1 ? "video" : "videos"}`;
+}
+
+/** Select the first named creator’s videos, most recently added first. */
 export function libraryCreator(sources: RouterOutputs["imports"]["sources"]) {
   for (const source of sources) {
     const slug = source.creatorHandle?.trim().replace(/^@/, "");
@@ -35,13 +40,20 @@ export function libraryCreator(sources: RouterOutputs["imports"]["sources"]) {
     const key = creatorKey(source);
     const videos = sources
       .filter((video) => creatorKey(video) === key)
-      .sort((a, b) => (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0));
-    return {
-      name,
-      handle,
-      portrait: source.isPublic ? "/creators/alexhormozi.jpg" : null,
-      videos,
-    };
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    const presentation = source.isPublic
+      ? {
+          portrait: "/creators/alexhormozi.jpg",
+          starters: ["How would Alex get his first 10 clients?", "When should I raise my prices?"],
+        }
+      : {
+          portrait: null,
+          starters: [
+            `What are ${name}’s most important ideas?`,
+            `What advice does ${name} repeat most often?`,
+          ],
+        };
+    return { name, handle, videos, ...presentation };
   }
   return null;
 }

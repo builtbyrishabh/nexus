@@ -34,6 +34,7 @@ import {
   creatorKey,
   importStatusLabel,
   isActiveImport,
+  videoCount,
 } from "~/app/_components/source-view";
 import { isSecureYouTubeVideoUrl, youTubeScopeSchema } from "~/lib/youtube-url";
 import { api, type RouterOutputs } from "~/trpc/react";
@@ -158,7 +159,7 @@ export function SourcesPage() {
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-5xl px-4 py-8 md:px-8 md:py-10">
         <div className="mb-8">
-          <h1 className="text-3xl font-semibold tracking-tight">Sources</h1>
+          <h1 className="text-3xl font-semibold tracking-tight">Library</h1>
           <p className="mt-2 max-w-2xl text-muted-foreground">
             Add YouTube creators to your library, follow import progress, and manage
             what Nexus can use in answers.
@@ -261,7 +262,7 @@ export function SourcesPage() {
               <h2 className="text-lg font-semibold">Your library</h2>
               {sources.data && (
                 <span className="ml-auto text-sm text-muted-foreground">
-                  {sources.data.length} {sources.data.length === 1 ? "video" : "videos"}
+                  {videoCount(sources.data.length)}
                 </span>
               )}
               <ChevronDown

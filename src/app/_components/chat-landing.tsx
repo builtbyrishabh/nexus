@@ -1,6 +1,6 @@
 import { ArrowRight, ArrowUpRight, Play } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import { use } from "react";
 import { preconnect } from "react-dom";
 
 import {
@@ -9,12 +9,14 @@ import {
   type LibraryCreator,
   useLibraryCreator,
 } from "~/app/_components/creator";
-import { GuestContext } from "~/app/_components/guest-context";
 import { PromptBox } from "~/app/_components/prompt-box";
+import { videoCount } from "~/app/_components/source-view";
 import { VideoThumbnail } from "~/app/_components/video-thumbnail";
 import { Skeleton } from "~/components/ui/skeleton";
-import { GUEST_DAILY_CHAT_LIMIT } from "~/lib/chat-limits";
 import { youTubeVideoId } from "~/lib/youtube-url";
+
+// The guest notice can load independently of the composer and video preview.
+const GuestLimit = dynamic(() => import("~/app/_components/guest-limit"));
 
 function VideoPreview({ videos }: Pick<LibraryCreator, "videos">) {
   const [hero, ...more] = videos.slice(0, 5);
@@ -25,7 +27,7 @@ function VideoPreview({ videos }: Pick<LibraryCreator, "videos">) {
   );
 
   return (
-    <section aria-label="Latest videos" className="grid min-w-0 gap-3.5">
+    <section aria-label="Recently added videos" className="grid min-w-0 gap-3.5">
       {id ? (
         <a
           href={hero.url}
@@ -69,14 +71,20 @@ function VideoPreview({ videos }: Pick<LibraryCreator, "videos">) {
         href="/sources"
         className="inline-flex min-h-8 items-center gap-1.5 justify-self-start rounded-md text-sm font-semibold text-muted-foreground hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
       >
-        All {videos.length} videos <ArrowRight className="size-4" aria-hidden="true" />
+        All {videoCount(videos.length)} <ArrowRight className="size-4" aria-hidden="true" />
       </Link>
     </section>
   );
 }
 
+function focusOnDesktop(input: HTMLTextAreaElement | null) {
+  if (input && window.matchMedia("(min-width: 48rem) and (pointer: fine)").matches) {
+    input.focus({ preventScroll: true });
+  }
+}
+
+/** Start a chat from a question or one of the creator’s suggested prompts. */
 export function ChatLanding({ onStart }: { onStart: (text: string) => void }) {
-  const isGuest = use(GuestContext);
   const { data: creator, isPending, isError, refetch } = useLibraryCreator();
   preconnect("https://i.ytimg.com");
 
@@ -97,7 +105,7 @@ export function ChatLanding({ onStart }: { onStart: (text: string) => void }) {
     return (
       <div className="m-auto grid w-full max-w-2xl gap-5 px-4 text-center">
         <h1 className="text-3xl font-semibold">Ask the catalog</h1>
-        <PromptBox onSubmit={onStart} />
+        <PromptBox ref={focusOnDesktop} onSubmit={onStart} />
         {isError ? (
           <p role="alert">
             Couldn’t load your library.{" "}
@@ -118,13 +126,10 @@ export function ChatLanding({ onStart }: { onStart: (text: string) => void }) {
     );
   }
 
-  const { name, handle, videos } = creator;
-  const starters = videos[0]?.isPublic
-    ? ["How would Alex get his first 10 clients?", "When should I raise my prices?"]
-    : [`What are ${name}’s most important ideas?`, `What advice does ${name} repeat most often?`];
+  const { name, handle, videos, starters } = creator;
 
   return (
-    <div id="chat-landing" className="flex flex-1 flex-col px-4 pb-3 lg:px-8 lg:pb-0">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-3 lg:px-8 lg:pb-0">
       <div className="m-auto grid w-full max-w-2xl items-center gap-9 pt-3 pb-2 lg:max-w-[78.5rem] lg:grid-cols-[minmax(0,31.25rem)_minmax(0,1fr)] lg:gap-[min(5.5vw,5rem)]">
         <div className="min-w-0 wrap-anywhere">
           <div className="mb-5.5 flex items-center gap-3.5 lg:mb-9 lg:gap-4.5">
@@ -136,7 +141,7 @@ export function ChatLanding({ onStart }: { onStart: (text: string) => void }) {
               <p className="text-lg font-bold tracking-tight lg:text-xl">{name}</p>
               <p className="text-sm font-medium text-muted-foreground">
                 {handle && handle !== name && `${handle} · `}
-                {videos.length} videos
+                {videoCount(videos.length)}
               </p>
             </div>
           </div>
@@ -146,7 +151,11 @@ export function ChatLanding({ onStart }: { onStart: (text: string) => void }) {
           <p className="mt-3 mb-5.5 text-balance text-muted-foreground lg:mt-4 lg:mb-8 lg:text-lg">
             Every answer links to the exact second it was said.
           </p>
-          <PromptBox onSubmit={onStart} placeholder="Ask anything about the videos…" />
+          <PromptBox
+            ref={focusOnDesktop}
+            onSubmit={onStart}
+            placeholder="Ask anything about the videos…"
+          />
           <div className="mt-3.5 grid">
             {starters.map((question) => (
               <button
@@ -163,11 +172,7 @@ export function ChatLanding({ onStart }: { onStart: (text: string) => void }) {
               </button>
             ))}
           </div>
-          {isGuest && (
-            <p className="mt-3.5 px-1.5 text-[0.8125rem] font-medium text-muted-foreground">
-              Up to {GUEST_DAILY_CHAT_LIMIT} questions per browser each day.
-            </p>
-          )}
+          <GuestLimit />
         </div>
         <VideoPreview videos={videos} />
       </div>

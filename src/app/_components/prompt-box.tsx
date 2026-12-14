@@ -2,7 +2,7 @@
 
 import { type ChatStatus } from "ai";
 import { ArrowUp } from "lucide-react";
-import { useState } from "react";
+import { type Ref, useState } from "react";
 
 import { InputGroupAddon } from "~/components/ui/input-group";
 import { MAX_CHAT_TEXT_LENGTH } from "~/lib/chat-limits";
@@ -15,11 +15,13 @@ import {
 
 /** Shared AI Elements composer for the empty and active conversation surfaces. */
 export function PromptBox({
+  ref,
   onSubmit,
   onStop,
   status = "ready",
   placeholder = "Ask a question…",
 }: {
+  ref?: Ref<HTMLTextAreaElement>;
   onSubmit: (text: string) => void;
   onStop?: () => void;
   status?: ChatStatus;
@@ -42,7 +44,7 @@ export function PromptBox({
         aria-label={placeholder}
         autoComplete="off"
         readOnly={busy}
-        required
+        ref={ref}
         value={text}
         onChange={(event) => setText(event.currentTarget.value)}
         placeholder={placeholder}
@@ -62,6 +64,7 @@ export function PromptBox({
           <PromptInputSubmit
             className="size-10.5 rounded-lg"
             status="ready"
+            disabled={!text.trim()}
             aria-label="Send message"
           >
             <ArrowUp aria-hidden="true" className="size-5" />

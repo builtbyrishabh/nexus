@@ -27,7 +27,8 @@ import {
   type LibraryCreator,
   useLibraryCreator,
 } from "~/app/_components/creator";
-import { SourcePanelProvider } from "~/app/_components/source-panel";
+import { SourcePanelProvider, useSourcePanel } from "~/app/_components/source-panel";
+import { videoCount } from "~/app/_components/source-view";
 import { captureEvent } from "~/lib/telemetry/client";
 import { textOf } from "~/app/_components/message-text";
 import { PromptBox } from "~/app/_components/prompt-box";
@@ -109,6 +110,22 @@ function AssistantLabel({ creator }: { creator: LibraryCreator }) {
       <CreatorAvatar creator={creator} className="size-6.5 text-2xl" />
       {`From ${creator.name}’s videos`}
     </div>
+  );
+}
+
+function RetryResponse({ message, onRetry }: { message?: UIMessage; onRetry: () => void }) {
+  const { actions } = useSourcePanel();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        if (message?.role === "assistant") actions.discard(message.id);
+        onRetry();
+      }}
+      className="mt-2 inline-flex items-center gap-1.5 font-medium text-foreground hover:underline"
+    >
+      <RotateCcw aria-hidden="true" className="size-3.5" /> Retry response
+    </button>
   );
 }
 
@@ -218,7 +235,7 @@ export function ChatConversation({
               <div className="min-w-0">
                 <h1 className="truncate font-semibold tracking-tight">{creator.name}</h1>
                 <p className="text-[0.8125rem] font-medium text-muted-foreground">
-                  {`Answers from ${creator.videos.length} videos`}
+                  {`Answers from ${videoCount(creator.videos.length)}`}
                 </p>
               </div>
             </header>
@@ -292,13 +309,7 @@ export function ChatConversation({
                     {knownError ?? "Nexus couldn't finish that response."}
                   </p>
                   {!knownError && (
-                    <button
-                      type="button"
-                      onClick={retryLastResponse}
-                      className="mt-2 inline-flex items-center gap-1.5 font-medium text-foreground hover:underline"
-                    >
-                      <RotateCcw className="size-3.5" /> Retry response
-                    </button>
+                    <RetryResponse message={lastMessage} onRetry={retryLastResponse} />
                   )}
                 </div>
               )}

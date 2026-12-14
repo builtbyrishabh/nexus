@@ -1,7 +1,6 @@
 import { cookies } from "next/headers";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 
-import { GuestProvider } from "~/app/_components/guest-context";
 import { Sidebar } from "~/app/_components/sidebar";
 import { TopBar } from "~/app/_components/top-bar";
 import { SidebarInset, SidebarProvider } from "~/components/ui/sidebar";
@@ -30,11 +29,9 @@ export default async function AppLayout({
               Skip to content
             </a>
             <Sidebar />
-            <SidebarInset className="h-dvh min-w-0 overflow-hidden has-[#chat-landing]:h-auto has-[#chat-landing]:min-h-dvh">
+            <SidebarInset className="h-dvh min-w-0 overflow-hidden">
               <TopBar />
-              <GuestProvider isGuest={viewerKey === "guest"}>
-                <div id="content" className="flex min-h-0 flex-1 flex-col">{children}</div>
-              </GuestProvider>
+              <div id="content" className="flex min-h-0 flex-1 flex-col">{children}</div>
             </SidebarInset>
           </SidebarProvider>
         </NuqsAdapter>

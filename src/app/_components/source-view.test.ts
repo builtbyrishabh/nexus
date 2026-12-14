@@ -4,6 +4,7 @@ import {
   importStatusLabel,
   isActiveImport,
   libraryCreator,
+  videoCount,
   type ImportOverview,
 } from "~/app/_components/source-view";
 
@@ -62,12 +63,12 @@ describe("libraryCreator", () => {
     author: "Alex Hormozi",
     creatorHandle: "alexhormozi",
     isPublic: true,
-    createdAt: new Date(),
+    createdAt: new Date("2026-01-01"),
     publishedAt: new Date("2025-03-01"),
   };
 
-  it("selects only the first named creator’s videos, newest first", () => {
-    const newer = { ...video, id: "2", publishedAt: new Date("2026-03-01") };
+  it("selects only the first named creator’s videos, in creation order even without publish dates", () => {
+    const newer = { ...video, id: "2", createdAt: new Date("2026-03-01"), publishedAt: null };
     expect(
       libraryCreator([
         { ...video, author: " ", creatorHandle: null },
@@ -79,18 +80,27 @@ describe("libraryCreator", () => {
       name: video.author,
       handle: "@alexhormozi",
       portrait: "/creators/alexhormozi.jpg",
+      starters: [expect.stringContaining("Alex"), expect.any(String)],
       videos: [newer, video],
     });
     expect(libraryCreator([])).toBeNull();
   });
 
   it("omits channel IDs and reserves the portrait for public rows", () => {
-    const privateVideo = { ...video, isPublic: false };
+    const privateVideo = { ...video, author: "Sam", isPublic: false };
     expect(
       libraryCreator([{ ...privateVideo, creatorHandle: "UC0123456789abcdefghijkl" }]),
-    ).toMatchObject({ handle: null, portrait: null });
+    ).toMatchObject({
+      handle: null,
+      portrait: null,
+      starters: [expect.stringContaining("Sam"), expect.stringContaining("Sam")],
+    });
     expect(
       libraryCreator([{ ...privateVideo, author: null, creatorHandle: "@creator" }]),
     ).toMatchObject({ name: "@creator", handle: "@creator", portrait: null });
   });
+});
+
+it("uses the singular video label only for one video", () => {
+  expect([0, 1, 2].map(videoCount)).toEqual(["0 videos", "1 video", "2 videos"]);
 });

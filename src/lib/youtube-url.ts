@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /** A bare YouTube video ID, as it appears in `watch?v=`. */
-export const youtubeVideoId = /^[A-Za-z0-9_-]{11}$/;
+export const YOUTUBE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 export const channelId = /^UC[A-Za-z0-9_-]{22}$/;
 const channelHandle = /^@[\p{L}\p{M}\p{N}_.·-]+$/u;
 const channelHosts = new Set(["youtube.com", "www.youtube.com", "m.youtube.com"]);
@@ -15,7 +15,7 @@ type YouTubeScope =
 /** Interpret supported YouTube links and the IDs and handles accepted by imports. */
 export function parseYouTubeScope(input: string): YouTubeScope | null {
   const value = input.trim();
-  if (youtubeVideoId.test(value)) return { kind: "video", id: value, url: null };
+  if (YOUTUBE_VIDEO_ID.test(value)) return { kind: "video", id: value, url: null };
   if (channelId.test(value)) return { kind: "channel-id", id: value };
   if (channelHandle.test(value)) {
     return { kind: "channel-url", url: new URL(`https://www.youtube.com/${value}`) };
@@ -49,7 +49,7 @@ export function parseYouTubeScope(input: string): YouTubeScope | null {
       : /^\/(?:embed|shorts|live|v)\/([^/]+)$/.exec(path)?.[1];
   }
 
-  return id && youtubeVideoId.test(id) ? { kind: "video", id, url } : null;
+  return id && YOUTUBE_VIDEO_ID.test(id) ? { kind: "video", id, url } : null;
 }
 
 export const youTubeScopeSchema = z.string().trim()
