@@ -104,12 +104,14 @@ export function creatorHandleOf(
   vanity: string | undefined,
   channelId: string,
 ): string {
-  const creator = vanity ? parseYouTubeScope(vanity) : null;
-  return (creator?.kind === "channel-url" && creatorHandleFromUrl(creator.url)) || channelId;
+  return creatorHandleOfUrl(vanity) || channelId;
 }
 
-export function creatorHandleFromUrl(url: URL): string | undefined {
-  const [, prefix, id] = url.pathname.split("/");
+/** The creator a YouTube channel URL names (lowercased @handle or channel ID), if it names one. */
+export function creatorHandleOfUrl(vanity: string | undefined): string | undefined {
+  const creator = vanity ? parseYouTubeScope(vanity) : null;
+  if (creator?.kind !== "channel-url") return undefined;
+  const [, prefix, id] = creator.url.pathname.split("/");
   if (prefix === "channel") return id;
   if (prefix?.startsWith("@")) {
     try {

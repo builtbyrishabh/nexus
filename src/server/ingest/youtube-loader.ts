@@ -5,7 +5,7 @@ import { Innertube, Log } from "youtubei.js";
 import { YoutubeTranscript } from "youtube-transcript";
 
 import { env } from "~/env";
-import { creatorHandleFromUrl, creatorHandleOf, parseYouTubeScope, youTubeOembedUrl } from "~/lib/youtube-url";
+import { creatorHandleOf, creatorHandleOfUrl, parseYouTubeScope, youTubeOembedUrl } from "~/lib/youtube-url";
 import { UserFacingError } from "~/server/domain/channel-import";
 import type {
   ChannelScope,
@@ -86,14 +86,10 @@ async function oembedMeta(videoId: string): Promise<VideoMeta> {
     const res = await fetch(youTubeOembedUrl(videoId), { signal: AbortSignal.timeout(10_000) });
     if (!res.ok) return {};
     const data = (await res.json()) as { title?: unknown; author_name?: unknown; author_url?: unknown };
-    const authorUrl = metaText(data.author_url);
-    const creator = authorUrl ? parseYouTubeScope(authorUrl) : null;
     return {
       title: metaText(data.title),
       author: metaText(data.author_name),
-      creatorHandle: creator?.kind === "channel-url"
-        ? creatorHandleFromUrl(creator.url)
-        : undefined,
+      creatorHandle: creatorHandleOfUrl(metaText(data.author_url)),
     };
   } catch {
     return {};
