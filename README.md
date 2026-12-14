@@ -162,7 +162,9 @@ already unique. Every later `db:push` drops and re-creates that same constraint 
 cannot read `NULLS NOT DISTINCT` back). That is harmless on small tables, but the constraint
 is briefly missing while it is rebuilt, so run later pushes outside imports. The new code
 cannot read the old schema; old deployments can still serve chat but cannot import until they
-are replaced.
+are replaced. Before that first push and deploy, let running imports finish (no queued or
+processing jobs): a running import stays on the build that started it, and that build still
+writes the old source identity.
 
 ## Quality checks
 
