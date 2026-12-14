@@ -27,8 +27,13 @@ const discovery: BrowserDiscovery = {
   exhausted: false,
 };
 
-/** Render the Sources page opened from a Chrome handoff, against a stubbed extension and API. */
-async function renderHandoff(extensionReplies: unknown[]) {
+const emptyLibrary = { limit: 10, used: 0, remaining: 10, skipIds: [] as string[] };
+
+/**
+ * Render the Sources page opened from a Chrome handoff, against a stubbed extension and API. Each
+ * capacity fetch takes the next library state; the last one repeats.
+ */
+async function renderHandoff(extensionReplies: unknown[], libraries = [emptyLibrary]) {
   const sendMessage = vi.fn((_id: string, _request: unknown, reply: (response: unknown) => void) => {
     reply(extensionReplies.shift());
   });
@@ -41,7 +46,7 @@ async function renderHandoff(extensionReplies: unknown[]) {
       transformer: SuperJSON,
       fetch: async (input) => {
         const path = new URL(String(input)).pathname;
-        const data = path.endsWith("/imports.capacity") ? { limit: 10, used: 0, remaining: 10, skipIds: [] } : [];
+        const data = path.endsWith("/imports.capacity") ? (libraries.length > 1 ? libraries.shift() : libraries[0]) : [];
         return Response.json({ result: { data: SuperJSON.serialize(data) } });
       },
     })],
@@ -75,17 +80,22 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("looks the channel up again when Try again follows a failed lookup", async () => {
-  const { container, sendMessage, waitForText } = await renderHandoff([
-    { ok: false, error: "blocked" },
-    { ok: true, type: "discover", discovery },
-  ]);
+it.each([
+  { library: "unchanged", skipIds: [] },
+  // Another tab imported a video meanwhile: the retry must skip it rather than offer it again.
+  { library: "changed in another tab", skipIds: ["UF8uR6Z6KLc"] },
+])("looks the channel up again against a refreshed library when Try again follows a failed lookup ($library)", async ({ skipIds }) => {
+  const { container, sendMessage, waitForText } = await renderHandoff(
+    [{ ok: false, error: "blocked" }, { ok: true, type: "discover", discovery }],
+    [emptyLibrary, { ...emptyLibrary, used: skipIds.length, remaining: 10 - skipIds.length, skipIds }],
+  );
   await waitForText("Channel discovery failed (blocked)");
 
   const retry = [...container.querySelectorAll("button")].find((button) => button.textContent === "Try again");
   await act(async () => retry?.click());
   await waitForText("Found 1 new video");
   expect(sendMessage).toHaveBeenCalledTimes(2);
+  expect(sendMessage.mock.calls[1]?.[1]).toMatchObject({ type: "discover", skipIds });
 });
 
 it("still opens the Chrome handoff when the browser denies storage", async () => {

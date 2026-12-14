@@ -103,11 +103,12 @@ export function SourcesPage() {
   const returnUrl = returnParams.size ? `/sources?${returnParams}` : "/sources";
 
   const discoveryTarget = useRef<string | null>(null);
-  // "Try again" after a failed lookup bumps this, so the same target is looked up once more.
+  // "Try again" after a failed lookup refreshes capacity and bumps this, so the same target is looked up once more.
   const [lookupAttempt, setLookupAttempt] = useState(0);
   useEffect(() => { discoveryTarget.current = null; }, [userId]);
   useEffect(() => {
-    if (!handoff || !isSignedIn || !extensionId || !capacity.data || capacity.data.remaining === 0 || browser.busy) return;
+    // A lookup waits for a capacity refresh, so it never skips against a stale library.
+    if (!handoff || !isSignedIn || !extensionId || !capacity.data || capacity.isFetching || capacity.data.remaining === 0 || browser.busy) return;
     // Library changes (a removal, a finished import) re-run discovery against the new skip list.
     const key = `${userId}:${handoff}:${extensionId}:${capacity.data.used}:${capacity.data.skipIds.length}:${lookupAttempt}`;
     if (discoveryTarget.current === key) return;
@@ -118,7 +119,7 @@ export function SourcesPage() {
       if (target?.kind === "video") void browser.resolveVideo(target.id, capacity.data.skipIds);
       else void browser.discover(handoff, capacity.data.remaining, capacity.data.skipIds);
     }
-  }, [handoff, isSignedIn, extensionId, capacity.data, browser, userId, lookupAttempt]);
+  }, [handoff, isSignedIn, extensionId, capacity.data, capacity.isFetching, browser, userId, lookupAttempt]);
   const sources = api.imports.sources.useQuery();
   // Poll every active job from persisted state, so a reload keeps following an accepted upload.
   const jobs = api.imports.list.useQuery(undefined, {
@@ -266,7 +267,7 @@ export function SourcesPage() {
             {capacity.isLoading && <p className="mt-3 text-sm text-muted-foreground">Checking your library limit…</p>}
             {capacity.error && <p role="alert" className="mt-3 text-sm text-destructive">Could not load your library limit. <button className="underline" onClick={() => void capacity.refetch()}>Try again</button></p>}
             {capacity.data && <p className="mt-3 text-sm text-muted-foreground">{capacity.data.used} of {countLabel(capacity.data.limit, "library video")} used · {countLabel(capacity.data.remaining, "slot")} available. {capacity.data.remaining === 0 && <a href="https://github.com/builtbyrishabh/nexus#run-locally" className="underline">Remove a video or raise your self-hosted limit.</a>}</p>}
-            {browser.error && <p role="alert" className="mt-3 text-sm text-destructive">{browser.error} {handoff && <button className="underline" onClick={() => setLookupAttempt((attempt) => attempt + 1)}>Try again</button>}</p>}
+            {browser.error && <p role="alert" className="mt-3 text-sm text-destructive">{browser.error} {handoff && <button className="underline" onClick={() => { void capacity.refetch(); setLookupAttempt((attempt) => attempt + 1); }}>Try again</button>}</p>}
             {!handoff && (
               <form
                 className="flex flex-col gap-2 sm:flex-row"
