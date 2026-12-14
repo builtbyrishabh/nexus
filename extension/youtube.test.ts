@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
-import { pickCaptionTrack, parseCaptionXml, fetchInYouTube, resolveYouTubeVideo, selectLatestVideos, videosPage } from "./youtube";
+import { pickCaptionTrack, parseCaptionXml, fetchInYouTube, discoverYouTubeChannel, resolveYouTubeVideo, selectLatestVideos, videosPage } from "./youtube";
 import { captureSchema, browserResponseSchema } from "../src/lib/browser-import";
 
 const capture = {
@@ -63,6 +63,46 @@ describe("browser caption contract", () => {
     vi.stubGlobal("fetch", async (url: string) => url.includes("/oembed?") ? oembed() : player());
     try {
       expect(await resolveYouTubeVideo(capture.videoId).catch((error: unknown) => error)).toEqual(expected);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("fails a lookup once when the user closes its helper tab", async () => {
+    const closed = async () => { throw new Error("No tab with id: 7"); };
+    const removeListener = vi.fn();
+    vi.stubGlobal("chrome", {
+      tabs: { query: async () => [], create: async () => ({ id: 7 }), get: closed, remove: closed, onUpdated: { addListener: vi.fn(), removeListener } },
+    });
+    try {
+      await expect(resolveYouTubeVideo(capture.videoId)).rejects.toMatchObject({ code: "timeout" });
+      expect(removeListener).toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  // A channel page as YouTube serves it: ytInitialData with the owner URL, plus ytcfg.
+  const channelPage = (ownerUrl: string) => `<script>var ytInitialData = ${JSON.stringify({
+    metadata: { channelMetadataRenderer: { externalId: capture.channelId, title: "TED", ownerUrls: [ownerUrl] } },
+    contents: { tabRenderer: { title: "Videos", selected: true, content: { richGridRenderer: {
+      contents: [{ lockupViewModel: { contentId: capture.videoId, contentType: "LOCKUP_CONTENT_TYPE_VIDEO" } }],
+      header: { chipViewModel: { text: "Latest", selected: true, tapCommand: {} } },
+    } } } },
+  })};</script><script>ytcfg.set({"INNERTUBE_CONTEXT":{}});</script>`;
+  it.each([
+    { ownerUrl: "http://www.youtube.com/@TED", channelUrl: "http://www.youtube.com/@TED" },
+    { ownerUrl: "not a url", channelUrl: undefined },
+    { ownerUrl: `https://www.youtube.com/@${"x".repeat(500)}`, channelUrl: undefined },
+  ])("discovers a channel whose owner URL is $ownerUrl", async ({ ownerUrl, channelUrl }) => {
+    vi.stubGlobal("chrome", {
+      tabs: { query: async () => [{ id: 1 }] },
+      scripting: {
+        executeScript: async ({ func, args }: { func: (...input: unknown[]) => unknown; args: unknown[] }) => [{ result: await func(...args) }],
+      },
+    });
+    vi.stubGlobal("fetch", async () => new Response(channelPage(ownerUrl)));
+    try {
+      expect(await discoverYouTubeChannel("@TED", 3, [])).toEqual({
+        creator: { channelId: capture.channelId, author: "TED", channelUrl },
+        videoIds: [capture.videoId], skipped: 0, exhausted: true,
+      });
     } finally { vi.unstubAllGlobals(); }
   });
 

@@ -24,7 +24,7 @@ SOFTWARE.
 Adapted from https://github.com/kepano/defuddle/blob/aabdc3156a69a45a14fce20b9e4d6c6f571dfb0d/src/extractors/youtube.ts
 */
 import { z } from "zod";
-import { captureSchema, creatorSchema, videoInfoSchema, type BrowserCapture, type BrowserDiscovery, type CaptureFailure } from "../src/lib/browser-import";
+import { captureSchema, creatorSchema, videoIdSchema, videoInfoSchema, type BrowserCapture, type BrowserDiscovery, type CaptureFailure } from "../src/lib/browser-import";
 import { canonicalYouTubeUrl, parseYouTubeScope, youTubeOembedUrl, youtubeVideoId } from "../src/lib/youtube-url";
 
 const trackSchema = z.object({ baseUrl: z.string().url(), languageCode: z.string(), kind: z.string().optional() });
@@ -123,18 +123,29 @@ async function withYouTubeTab<T>(work: (tabId: number) => Promise<T>): Promise<T
   if (helper) helperTabs.add(tabId);
   try {
     if (helper) {
+      // The helper is ready once it loads; a timeout or a closed tab fails the operation instead.
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => { chrome.tabs.onUpdated.removeListener(listener); reject(new CaptureError("timeout")); }, 8_000);
+        const settle = (error?: CaptureError) => {
+          clearTimeout(timer);
+          chrome.tabs.onUpdated.removeListener(listener);
+          if (error) reject(error);
+          else resolve();
+        };
+        const timer = setTimeout(() => settle(new CaptureError("timeout")), 8_000);
         const listener = (id: number, info: chrome.tabs.OnUpdatedInfo) => {
-          if (id === tabId && info.status === "complete") { clearTimeout(timer); chrome.tabs.onUpdated.removeListener(listener); resolve(); }
+          if (id === tabId && info.status === "complete") settle();
         };
         chrome.tabs.onUpdated.addListener(listener);
-        void chrome.tabs.get(tabId).then((tab) => { if (tab.status === "complete") { clearTimeout(timer); chrome.tabs.onUpdated.removeListener(listener); resolve(); } });
+        chrome.tabs.get(tabId).then(
+          (tab) => { if (tab.status === "complete") settle(); },
+          () => settle(new CaptureError("timeout")),
+        );
       });
     }
     return await work(tabId);
   } finally {
-    if (helper?.id !== undefined) await chrome.tabs.remove(helper.id);
+    // A helper the user already closed needs no cleanup.
+    if (helper?.id !== undefined) await chrome.tabs.remove(helper.id).catch(() => undefined);
   }
 }
 
@@ -168,9 +179,10 @@ async function readPlayer(tabId: number, videoId: string, timeout: number) {
     url: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false", timeout, format: "json",
     body: { context: { client: { clientName: "IOS", clientVersion: "20.10.3" } }, videoId },
   }));
-  if (player.playabilityStatus?.status !== "OK") throw new CaptureError("blocked");
-  if (player.videoDetails?.videoId !== videoId) throw new CaptureError("parse");
-  return player;
+  const { captions, playabilityStatus, videoDetails } = player;
+  if (playabilityStatus?.status !== "OK") throw new CaptureError("blocked");
+  if (videoDetails?.videoId !== videoId) throw new CaptureError("parse");
+  return { captions, videoDetails };
 }
 
 /** The IOS player has no @handle, so oEmbed names the channel URL; without it the server keys by channel ID. */
@@ -183,7 +195,7 @@ export async function resolveYouTubeVideo(videoId: string) {
         .then((data) => oembedSchema.parse(data).author_url)
         .catch(() => undefined),
     ]);
-    return videoInfoSchema.parse({ ...player.videoDetails, durationSec: Number(player.videoDetails?.lengthSeconds), channelUrl });
+    return videoInfoSchema.parse({ ...player.videoDetails, durationSec: Number(player.videoDetails.lengthSeconds), channelUrl });
   });
 }
 
@@ -199,7 +211,6 @@ export async function captureYouTubeVideo(videoId: string): Promise<BrowserCaptu
     const xml = z.string().parse(await mainFetch(tabId, { url: url.href, timeout: budget(), format: "text" }));
     if (!xml) throw new CaptureError("blocked");
     const [segments] = await chrome.scripting.executeScript({ target: { tabId }, world: "ISOLATED", args: [xml], func: parseCaptionXml });
-    if (!player.videoDetails) throw new CaptureError("parse");
     return captureSchema.parse({
       ...player.videoDetails, durationSec: Number(player.videoDetails.lengthSeconds),
       language: track.languageCode, segments: segments?.result,
@@ -221,11 +232,11 @@ const metadataSchema = z.object({ externalId: z.string(), title: z.string(), own
 
 export function videosPage(contents: unknown) {
   const modern = renderers(contents, "lockupViewModel").flatMap((value) => {
-    const parsed = z.object({ contentId: z.string(), contentType: z.string() }).safeParse(value);
-    return parsed.success && parsed.data.contentType === "LOCKUP_CONTENT_TYPE_VIDEO" && youtubeVideoId.test(parsed.data.contentId) ? [parsed.data.contentId] : [];
+    const parsed = z.object({ contentId: videoIdSchema, contentType: z.literal("LOCKUP_CONTENT_TYPE_VIDEO") }).safeParse(value);
+    return parsed.success ? [parsed.data.contentId] : [];
   });
   const classic = renderers(contents, "videoRenderer").flatMap((value) => {
-    const parsed = z.object({ videoId: z.string().regex(youtubeVideoId) }).safeParse(value);
+    const parsed = z.object({ videoId: videoIdSchema }).safeParse(value);
     return parsed.success ? [parsed.data.videoId] : [];
   });
   const continuationItem = renderers(contents, "continuationItemRenderer")[0];
@@ -270,7 +281,9 @@ export async function discoverYouTubeChannel(scope: string, limit: number, skipI
     const data: unknown = JSON.parse(dataText);
     const config = z.object({ INNERTUBE_CONTEXT: z.record(z.string(), z.unknown()) }).parse(JSON.parse(configText));
     const metadata = metadataSchema.parse(renderers(data, "channelMetadataRenderer")[0]);
-    const creator = creatorSchema.parse({ channelId: metadata.externalId, author: metadata.title, channelUrl: metadata.ownerUrls?.[0] });
+    // An odd owner URL only drops the label, as in resolve: the server then keys by channel ID.
+    const channelUrl = creatorSchema.shape.channelUrl.safeParse(metadata.ownerUrls?.[0]).data;
+    const creator = creatorSchema.parse({ channelId: metadata.externalId, author: metadata.title, channelUrl });
     const tab = renderers(data, "tabRenderer").map((value) => tabSchema.parse(value)).find((value) => value.selected && value.title === "Videos");
     const gridValue = renderers(tab?.content, "richGridRenderer")[0];
     const grid = gridSchema.safeParse(gridValue);
