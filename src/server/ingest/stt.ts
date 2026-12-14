@@ -2,6 +2,7 @@ import { createAssemblyAI } from "@ai-sdk/assemblyai";
 import { transcribe } from "ai";
 
 import { env } from "~/env";
+import { UserFacingError } from "~/server/domain/channel-import";
 import type { Segment, SttProvider } from "~/server/domain/types";
 
 /**
@@ -25,7 +26,7 @@ export function assertWithinCap(videoId: string, durationSec: number | undefined
   if (durationSec === undefined) return;
   const minutes = Math.round(durationSec / 60);
   if (minutes > MAX_STT_MINUTES) {
-    throw new Error(
+    throw new UserFacingError(
       `${videoId} is ${minutes} min, over the ${MAX_STT_MINUTES} min STT cap — not transcribing`,
     );
   }

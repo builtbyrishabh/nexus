@@ -1,7 +1,7 @@
 vi.mock("server-only", () => ({}));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FatalError } from "workflow";
-import { ImportRefusedError } from "~/server/domain/channel-import";
+import { IMPORT_RETRY_MESSAGE, ImportRefusedError } from "~/server/domain/channel-import";
 
 const mockEnv = vi.hoisted(() => ({ SUPADATA_API_KEY: undefined as string | undefined }));
 vi.mock("~/env", () => ({ env: mockEnv }));
@@ -148,13 +148,14 @@ describe("channel import orchestration", () => {
     await settleImportItems(items(5), {
       process: async (item) => {
         processed.push(item.id);
-        if (item.id === "item-1") throw new Error("private video");
+        // How the Workflow runtime hands a failed step back: a FatalError carrying the raw message.
+        if (item.id === "item-1") throw new FatalError('Failed query: select "id" from "Nexus_channel_import"');
       },
       fail,
     });
 
     expect(processed).toEqual(items(5).map((item) => item.id));
-    expect(fail).toHaveBeenCalledWith("item-1", "private video");
+    expect(fail).toHaveBeenCalledWith("item-1", IMPORT_RETRY_MESSAGE);
   });
 
   it("waits for every started video before surfacing a failure-recording error", async () => {
@@ -226,9 +227,10 @@ describe("new YouTube import jobs", () => {
     expect(providers.discoverChannel).not.toHaveBeenCalled();
     await runBrowserItem(job.id, "item-1", capture);
     expect(providers.ingestSource).toHaveBeenCalledOnce();
-    persistence.updatedRows.mockRejectedValueOnce(new Error("step crashed"));
+    // A database error never reaches Sources: the item keeps one safe retry message.
+    persistence.updatedRows.mockRejectedValueOnce(new Error('Failed query: update "Nexus_channel_import_item" set "status" = $1\nparams: processing'));
     await runBrowserItem(job.id, "item-2", capture);
-    expect(persistence.set).toHaveBeenCalledWith({ status: "failed", error: "step crashed" });
+    expect(persistence.set).toHaveBeenCalledWith({ status: "failed", error: IMPORT_RETRY_MESSAGE });
   });
 
   it("spends the last free slots on new uploads and refuses indexing when the library fills", async () => {
@@ -253,7 +255,7 @@ describe("new YouTube import jobs", () => {
   it("fails a malformed saved scope without discovering or indexing anything", async () => {
     persistence.findJob.mockResolvedValue({ ...job, scope: "https://example.com/video" });
 
-    await expect(runChannelImport(job.id)).rejects.toBeInstanceOf(FatalError);
+    await expect(runChannelImport(job.id)).resolves.toBeUndefined();
     expect(persistence.set).toHaveBeenCalledWith(expect.objectContaining({
       status: "failed", error: "The import has an invalid YouTube source",
     }));

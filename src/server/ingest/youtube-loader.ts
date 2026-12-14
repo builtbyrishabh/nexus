@@ -6,6 +6,7 @@ import { YoutubeTranscript } from "youtube-transcript";
 
 import { env } from "~/env";
 import { creatorHandleFromUrl, creatorHandleOf, parseYouTubeScope, youTubeOembedUrl } from "~/lib/youtube-url";
+import { UserFacingError } from "~/server/domain/channel-import";
 import type {
   ChannelScope,
   Segment,
@@ -162,7 +163,7 @@ async function fetchCaptions(videoId: string): Promise<Segment[] | undefined> {
   const info = await (await getInnertube()).getBasicInfo(videoId, { client: AUDIO_CLIENT });
   const playability = info.playability_status;
   if (playability?.status !== "OK") {
-    throw new Error(
+    throw new UserFacingError(
       `${videoId}: YouTube player returned ${playability?.status ?? "UNKNOWN"}${playability?.reason ? ` (${playability.reason})` : ""}`,
     );
   }
@@ -184,7 +185,7 @@ async function fetchCaptions(videoId: string): Promise<Segment[] | undefined> {
     throw error;
   }
   const nonblank = entries.filter((entry) => entry.text.trim());
-  if (nonblank.length === 0) throw new Error(`${videoId}: caption track returned no text`);
+  if (nonblank.length === 0) throw new UserFacingError(`${videoId}: caption track returned no text`);
   return toSeconds(nonblank);
 }
 
@@ -203,7 +204,7 @@ const AUDIO_CLIENT = "VISIONOS";
  */
 async function sttTranscript(videoId: string): Promise<Transcript> {
   if (!env.TRANSCRIBE_FALLBACK) {
-    throw new Error(
+    throw new UserFacingError(
       `${videoId} has no captions; set TRANSCRIBE_FALLBACK=true to transcribe it (paid)`,
     );
   }
@@ -258,17 +259,17 @@ function getInnertube(): Promise<Innertube> {
 /** Resolve a video to its owner and a handle or channel URL to YouTube's channel ID. */
 async function resolveChannelId(input: ChannelScope): Promise<string> {
   const scope = parseYouTubeScope(input);
-  if (!scope) throw new Error("Enter a YouTube channel URL, @handle, channel ID, or video.");
+  if (!scope) throw new UserFacingError("Enter a YouTube channel URL, @handle, channel ID, or video.");
   if (scope.kind === "channel-id") return scope.id;
   const yt = await getInnertube();
   if (scope.kind === "video") {
     const owner = (await yt.getBasicInfo(scope.id)).basic_info.channel_id;
-    if (!owner) throw new Error(`Could not resolve the channel of video ${scope.id}`);
+    if (!owner) throw new UserFacingError(`Could not resolve the channel of video ${scope.id}`);
     return owner;
   }
   const browseId = (await yt.resolveURL(scope.url.href)).payload?.browseId;
   if (typeof browseId !== "string" || !browseId) {
-    throw new Error(`Not a YouTube channel: ${input}`);
+    throw new UserFacingError(`Not a YouTube channel: ${input}`);
   }
   return browseId;
 }
@@ -358,7 +359,7 @@ export const youtubeLoader: SourceLoader = {
     const segments = await fetchCaptions(videoId);
     if (segments) return { segments, provenance: "captions" };
     if (env.SUPADATA_API_KEY) {
-      throw new Error(`${videoId}: Supadata found no native captions; AI transcription is not enabled`);
+      throw new UserFacingError(`${videoId}: Supadata found no native captions; AI transcription is not enabled`);
     }
     return sttTranscript(videoId);
   },

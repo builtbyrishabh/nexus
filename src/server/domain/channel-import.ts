@@ -48,8 +48,11 @@ export function canRetryImport(
   );
 }
 
+/** A failure whose message is written for the user, so Sources may show it as is. */
+export class UserFacingError extends Error {}
+
 /** An import request Nexus refuses; `code` is the tRPC error the imports router maps it to. */
-export class ImportRefusedError extends Error {
+export class ImportRefusedError extends UserFacingError {
   constructor(
     readonly code: "BAD_REQUEST" | "NOT_FOUND" | "FORBIDDEN" | "CONFLICT",
     message: string = code,
@@ -58,8 +61,14 @@ export class ImportRefusedError extends Error {
   }
 }
 
-/** Persist a bounded, user-safe error string instead of provider objects or stack traces. */
+export const IMPORT_RETRY_MESSAGE = "Something went wrong on our side. Retry to try again.";
+
+/**
+ * The error a user sees for a failed import: a UserFacingError's own words, or one safe retry
+ * message for anything else (database, driver, unknown), whose full error goes to the server log.
+ */
 export function importErrorMessage(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  return (message.trim() || "Unknown import error").slice(0, 1_000);
+  if (error instanceof UserFacingError) return error.message.slice(0, 1_000);
+  console.error("[import] unexpected failure", error);
+  return IMPORT_RETRY_MESSAGE;
 }

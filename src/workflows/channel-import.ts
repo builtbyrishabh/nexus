@@ -9,11 +9,12 @@ import { db } from "~/server/db";
 import {
   channelImport,
   channelImportItem,
+  type ChannelImport,
 } from "~/server/db/schema";
 import {
   CHANNEL_IMPORT_LIMIT,
-  ImportRefusedError,
   importErrorMessage,
+  UserFacingError,
 } from "~/server/domain/channel-import";
 import { admitLibraryVideos, attachSourceToUser, reusableLibraryVideo } from "~/server/domain/source-library";
 import type { SourceRef } from "~/server/domain/types";
@@ -60,9 +61,10 @@ export async function runChannelImport(jobId: string): Promise<void> {
   if (await activeRun.getConflict()) return;
 
   try {
-    const items = await prepareImport(jobId);
-    if (!items) return;
-    await settleImportItems(items, {
+    const prepared = await prepareImport(jobId);
+    if (!prepared) return;
+    if ("refusal" in prepared) return await failImport(jobId, prepared.refusal);
+    await settleImportItems(prepared.items, {
       process: processImportVideo,
       fail: failImportVideo,
     });
@@ -73,7 +75,13 @@ export async function runChannelImport(jobId: string): Promise<void> {
   }
 }
 
-async function prepareImport(jobId: string): Promise<ImportWorkItem[] | undefined> {
+/**
+ * A step hands the workflow only an error's message, so a refusal the user should read comes back
+ * as a value; every other failure reaches the workflow as one safe retry message.
+ */
+type PreparedImport = { items: ImportWorkItem[] } | { refusal: string } | undefined;
+
+async function prepareImport(jobId: string): Promise<PreparedImport> {
   "use step";
 
   const job = await db.query.channelImport.findFirst({
@@ -98,29 +106,38 @@ async function prepareImport(jobId: string): Promise<ImportWorkItem[] | undefine
       .update(channelImport)
       .set({ status: "processing", startedAt: job.startedAt ?? new Date() })
       .where(eq(channelImport.id, jobId));
-    return queued;
+    return { items: queued };
   }
 
   const existingItems = await db.query.channelImportItem.findFirst({
     where: eq(channelImportItem.jobId, jobId),
   });
-  if (existingItems) return [];
+  if (existingItems) return { items: [] };
 
   await db
     .update(channelImport)
     .set({ status: "discovering", startedAt: job.startedAt ?? new Date() })
     .where(eq(channelImport.id, jobId));
 
-  const target = parseYouTubeScope(job.scope);
-  if (!target) throw new FatalError("The import has an invalid YouTube source");
+  try {
+    return { items: await discoverImportItems(job) };
+  } catch (error) {
+    if (error instanceof UserFacingError) return { refusal: error.message };
+    throw error;
+  }
+}
 
-  const { remaining, skipIds } = await admitLibraryVideos(job.userId, target.kind === "video" ? [target.id] : undefined)
-    .catch((error: unknown) => { throw error instanceof ImportRefusedError ? new FatalError(error.message) : error; });
+/** Choose the uploads a new job imports and persist them as its queued items. */
+async function discoverImportItems(job: ChannelImport): Promise<ImportWorkItem[]> {
+  const target = parseYouTubeScope(job.scope);
+  if (!target) throw new UserFacingError("The import has an invalid YouTube source");
+
+  const { remaining, skipIds } = await admitLibraryVideos(job.userId, target.kind === "video" ? [target.id] : undefined);
   const discovered = target.kind === "video"
     ? { refs: [{ externalId: target.id }], creatorHandle: null }
     : await discoverYoutubeChannel(job.scope, CHANNEL_IMPORT_LIMIT);
   if (discovered.refs.length === 0) {
-    throw new FatalError("The channel has no discoverable videos");
+    throw new UserFacingError("The channel has no discoverable videos");
   }
   // Videos the user can already open are free; the remaining slots go to the newest new uploads.
   const admitted = new Set(discovered.refs.map((ref) => ref.externalId).filter((id) => !skipIds.includes(id)).slice(0, remaining));
@@ -131,7 +148,7 @@ async function prepareImport(jobId: string): Promise<ImportWorkItem[] | undefine
       .insert(channelImportItem)
       .values(
         refs.map((ref, position) => ({
-          jobId,
+          jobId: job.id,
           externalId: ref.externalId,
           position,
         })),
@@ -145,7 +162,7 @@ async function prepareImport(jobId: string): Promise<ImportWorkItem[] | undefine
         creatorHandle: discovered.creatorHandle,
         status: "processing",
       })
-      .where(eq(channelImport.id, jobId));
+      .where(eq(channelImport.id, job.id));
 
     return items;
   });

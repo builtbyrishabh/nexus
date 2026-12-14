@@ -52,6 +52,7 @@ const {
   launchChannelImport,
   listChannelImports,
 } = await import("~/server/imports/channel-import");
+const { IMPORT_RETRY_MESSAGE } = await import("~/server/domain/channel-import");
 
 const historyJobs = (count: number, start = 0) =>
   Array.from({ length: count }, (_, index) => ({
@@ -156,6 +157,7 @@ describe("channel import launch", () => {
   });
 
   it("marks the job failed when the workflow was not enqueued", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
     mocks.start.mockRejectedValue(new Error("queue unavailable"));
 
     await expect(launchChannelImport("job-1", "user-1")).rejects.toThrow(
@@ -163,7 +165,7 @@ describe("channel import launch", () => {
     );
 
     expect(mocks.updates).toEqual([
-      expect.objectContaining({ status: "failed", error: "queue unavailable" }),
+      expect.objectContaining({ status: "failed", error: IMPORT_RETRY_MESSAGE }),
     ]);
     expect(mocks.captureEvent).not.toHaveBeenCalled();
   });
