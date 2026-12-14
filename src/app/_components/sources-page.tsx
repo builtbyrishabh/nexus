@@ -669,7 +669,7 @@ function ChromeImport({
           {maximum > 0 ? <label className="space-y-1 text-sm">Videos to import
             <Input type="number" inputMode="numeric" required min={1} max={maximum} step={1} value={count ?? maximum}
               onChange={(event) => onCount(event.currentTarget.value)} />
-          </label> : discovery.exhausted && <p className="text-sm text-muted-foreground">You already have every video from this channel.</p>}
+          </label> : discovery.exhausted && <p className="text-sm text-muted-foreground">{discovery.skipped ? "You already have every video from this channel." : "This channel has no videos to import."}</p>}
         </>}
 
         <Show when="signed-in">
