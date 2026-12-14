@@ -254,10 +254,16 @@ describe("loadMeta — metadata survives disabled embedding", () => {
     expect(mocks.getBasicInfo).not.toHaveBeenCalled();
   });
 
-  it("uses Innertube locally and keeps oEmbed's title when only the author is missing", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ title: "oEmbed title" }));
+  it("uses Innertube locally and keeps oEmbed's title and handle when only the author is missing", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json({ title: "oEmbed title", author_url: "https://www.youtube.com/@AlexHormozi" }),
+    );
     mocks.getBasicInfo.mockResolvedValue({ basic_info: { title: "Innertube title", author: "Alex Hormozi" } });
-    await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({ title: "oEmbed title", author: "Alex Hormozi" });
+    await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({
+      title: "oEmbed title",
+      author: "Alex Hormozi",
+      creatorHandle: "alexhormozi",
+    });
   });
 
   it("keeps each usable field when the other is blank and the fallback is down", async () => {
