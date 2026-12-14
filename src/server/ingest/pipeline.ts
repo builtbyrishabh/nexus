@@ -135,6 +135,23 @@ async function repairMetadata(
 }
 
 /**
+ * Intentional catalog ingest publishes the canonical row and applies its creator tag even when the
+ * transcript is unchanged, as the re-indexing upsert does. No chunk is touched, and an already
+ * published, tagged row is not written.
+ */
+async function publishCatalogRow(row: typeof sourceTable.$inferSelect, creatorHandle: string | undefined) {
+  const retag = creatorHandle !== undefined && creatorHandle !== row.creatorHandle;
+  if (row.metadata?.visibility !== privateSourceMetadata.visibility && !retag) return;
+  await db
+    .update(sourceTable)
+    .set({
+      metadata: sql`coalesce(${sourceTable.metadata}, '{}'::jsonb) - 'visibility'`,
+      ...(retag && { creatorHandle }),
+    })
+    .where(eq(sourceTable.id, row.id));
+}
+
+/**
  * Ingest one source end-to-end, idempotently, without naming a source kind. Gates run
  * cheapest first (provenance, then hash); only then `loadMeta -> chunk -> contextualize ->
  * embed -> upsert`.
@@ -146,11 +163,17 @@ async function repairMetadata(
 export async function ingestSource(
   ref: SourceRef,
   loader: SourceLoader,
-  opts?: { creatorHandle?: string; intent?: "library-import" },
+  opts?: { creatorHandle?: string } & (
+    | { intent?: "library-import"; browserImport?: never }
+    | { intent: "library-import"; browserImport: { uploaderId: string } }
+  ),
 ): Promise<Exclude<IngestResult, { status: "failed" }>> {
   const identity = and(
     eq(sourceTable.kind, ref.kind),
     eq(sourceTable.externalId, ref.externalId),
+    opts?.browserImport
+      ? eq(sourceTable.uploaderId, opts.browserImport.uploaderId)
+      : isNull(sourceTable.uploaderId),
   );
   const existing = await db.query.source.findFirst({
     where: identity,
@@ -160,8 +183,10 @@ export async function ingestSource(
     return { status: "skipped", ref, sourceId: existing.id, title: existing.title, reason: "already-indexed" };
   }
 
+  // Past this point an existing row is the catalog's canonical row (library imports returned above).
   const sttFinal = provenanceGate(existing);
   if (existing && sttFinal) {
+    await publishCatalogRow(existing, opts?.creatorHandle);
     const title = await repairMetadata(existing, ref, loader);
     return { status: "skipped", ref, sourceId: existing.id, title, reason: sttFinal };
   }
@@ -171,6 +196,7 @@ export async function ingestSource(
 
   const unchanged = hashGate(existing, contentHash);
   if (existing && unchanged) {
+    await publishCatalogRow(existing, opts?.creatorHandle);
     const title = await repairMetadata(existing, ref, loader);
     return { status: "skipped", ref, sourceId: existing.id, title, reason: unchanged };
   }
@@ -204,15 +230,16 @@ export async function ingestSource(
   const creatorTag = creatorHandle
     ? { creatorHandle }
     : {};
-  const identityColumns = [sourceTable.kind, sourceTable.externalId];
+  const identityColumns = [sourceTable.kind, sourceTable.externalId, sourceTable.uploaderId];
 
-  // A library import may reuse canonical content. Only intentional re-indexing can replace it.
+  // Library imports reuse their existing identity without replacing its content.
   return db.transaction(async (tx): Promise<Exclude<IngestResult, { status: "failed" }>> => {
     const insert = tx
       .insert(sourceTable)
       .values({
         kind: meta.kind,
         externalId: meta.externalId,
+        uploaderId: opts?.browserImport?.uploaderId ?? null,
         title: meta.title,
         url: meta.url,
         author: meta.author,
@@ -231,7 +258,8 @@ export async function ingestSource(
             url: meta.url,
             author: sql`coalesce(excluded.author, ${sourceTable.author})`,
             contentHash,
-            metadata: sql`coalesce(${sourceTable.metadata}, '{}'::jsonb) || excluded.metadata`,
+            // Intentional catalog ingest publishes a row a library import first saved as private.
+            metadata: sql`(coalesce(${sourceTable.metadata}, '{}'::jsonb) - 'visibility') || excluded.metadata`,
             ...creatorTag,
           },
         }).returning();

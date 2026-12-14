@@ -5,7 +5,8 @@ import { Innertube, Log } from "youtubei.js";
 import { YoutubeTranscript } from "youtube-transcript";
 
 import { env } from "~/env";
-import { parseYouTubeScope } from "~/lib/youtube-url";
+import { creatorHandleOf, creatorHandleOfUrl, parseYouTubeScope, youTubeOembedUrl } from "~/lib/youtube-url";
+import { UserFacingError } from "~/server/domain/errors";
 import type {
   ChannelScope,
   Segment,
@@ -68,7 +69,7 @@ type VideoMeta = Pick<Partial<SourceMeta>, "title" | "author" | "creatorHandle">
  * YouTube calls get bot-challenged on Vercel) or from Innertube locally.
  */
 async function fetchMeta(videoId: string, url: string): Promise<VideoMeta> {
-  const oembed = await oembedMeta(url);
+  const oembed = await oembedMeta(videoId);
   if (oembed.title && oembed.author) return oembed;
   const fallback = env.SUPADATA_API_KEY
     ? await fetchSupadataMeta(url, env.SUPADATA_API_KEY)
@@ -80,22 +81,15 @@ async function fetchMeta(videoId: string, url: string): Promise<VideoMeta> {
   };
 }
 
-async function oembedMeta(url: string): Promise<VideoMeta> {
+async function oembedMeta(videoId: string): Promise<VideoMeta> {
   try {
-    const res = await fetch(
-      `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`,
-      { signal: AbortSignal.timeout(10_000) },
-    );
+    const res = await fetch(youTubeOembedUrl(videoId), { signal: AbortSignal.timeout(10_000) });
     if (!res.ok) return {};
     const data = (await res.json()) as { title?: unknown; author_name?: unknown; author_url?: unknown };
-    const authorUrl = metaText(data.author_url);
-    const creator = authorUrl ? parseYouTubeScope(authorUrl) : null;
     return {
       title: metaText(data.title),
       author: metaText(data.author_name),
-      creatorHandle: creator?.kind === "channel-url"
-        ? creatorHandleFromUrl(creator.url)
-        : undefined,
+      creatorHandle: creatorHandleOfUrl(metaText(data.author_url)),
     };
   } catch {
     return {};
@@ -165,7 +159,7 @@ async function fetchCaptions(videoId: string): Promise<Segment[] | undefined> {
   const info = await (await getInnertube()).getBasicInfo(videoId, { client: AUDIO_CLIENT });
   const playability = info.playability_status;
   if (playability?.status !== "OK") {
-    throw new Error(
+    throw new UserFacingError(
       `${videoId}: YouTube player returned ${playability?.status ?? "UNKNOWN"}${playability?.reason ? ` (${playability.reason})` : ""}`,
     );
   }
@@ -187,7 +181,7 @@ async function fetchCaptions(videoId: string): Promise<Segment[] | undefined> {
     throw error;
   }
   const nonblank = entries.filter((entry) => entry.text.trim());
-  if (nonblank.length === 0) throw new Error(`${videoId}: caption track returned no text`);
+  if (nonblank.length === 0) throw new UserFacingError(`${videoId}: caption track returned no text`);
   return toSeconds(nonblank);
 }
 
@@ -206,7 +200,7 @@ const AUDIO_CLIENT = "VISIONOS";
  */
 async function sttTranscript(videoId: string): Promise<Transcript> {
   if (!env.TRANSCRIBE_FALLBACK) {
-    throw new Error(
+    throw new UserFacingError(
       `${videoId} has no captions; set TRANSCRIBE_FALLBACK=true to transcribe it (paid)`,
     );
   }
@@ -261,17 +255,17 @@ function getInnertube(): Promise<Innertube> {
 /** Resolve a video to its owner and a handle or channel URL to YouTube's channel ID. */
 async function resolveChannelId(input: ChannelScope): Promise<string> {
   const scope = parseYouTubeScope(input);
-  if (!scope) throw new Error("Enter a YouTube channel URL, @handle, channel ID, or video.");
+  if (!scope) throw new UserFacingError("Enter a YouTube channel URL, @handle, channel ID, or video.");
   if (scope.kind === "channel-id") return scope.id;
   const yt = await getInnertube();
   if (scope.kind === "video") {
     const owner = (await yt.getBasicInfo(scope.id)).basic_info.channel_id;
-    if (!owner) throw new Error(`Could not resolve the channel of video ${scope.id}`);
+    if (!owner) throw new UserFacingError(`Could not resolve the channel of video ${scope.id}`);
     return owner;
   }
   const browseId = (await yt.resolveURL(scope.url.href)).payload?.browseId;
   if (typeof browseId !== "string" || !browseId) {
-    throw new Error(`Not a YouTube channel: ${input}`);
+    throw new UserFacingError(`Not a YouTube channel: ${input}`);
   }
   return browseId;
 }
@@ -298,27 +292,6 @@ export type DiscoveredYouTubeChannel = {
   displayName?: string;
   refs: SourceRef[];
 };
-
-/** Prefer YouTube's canonical @handle, with its stable channel id as the fallback identity. */
-export function creatorHandleOf(
-  vanityUrl: string | undefined,
-  channelId: string,
-): string {
-  const creator = vanityUrl ? parseYouTubeScope(vanityUrl) : null;
-  return (creator?.kind === "channel-url" && creatorHandleFromUrl(creator.url)) || channelId;
-}
-
-function creatorHandleFromUrl(url: URL): string | undefined {
-  const [, prefix, id] = url.pathname.split("/");
-  if (prefix === "channel") return id;
-  if (prefix?.startsWith("@")) {
-    try {
-      return decodeURIComponent(prefix.slice(1)).toLowerCase();
-    } catch {
-      return undefined;
-    }
-  }
-}
 
 async function* discoverVideos(
   channel: Pick<YouTubeChannel, "getVideos">,
@@ -382,7 +355,7 @@ export const youtubeLoader: SourceLoader = {
     const segments = await fetchCaptions(videoId);
     if (segments) return { segments, provenance: "captions" };
     if (env.SUPADATA_API_KEY) {
-      throw new Error(`${videoId}: Supadata found no native captions; AI transcription is not enabled`);
+      throw new UserFacingError(`${videoId}: Supadata found no native captions; AI transcription is not enabled`);
     }
     return sttTranscript(videoId);
   },

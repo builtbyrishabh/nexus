@@ -34,21 +34,29 @@ import { Input } from "~/components/ui/input";
 import { Progress } from "~/components/ui/progress";
 import {
   ALREADY_INDEXED_LABEL,
+  countLabel,
   creatorKey,
   importStatusLabel,
+  importItemError,
   isActiveImport,
+  queuedLabel,
+  queuedPhrase,
 } from "~/app/_components/source-view";
-import { importJobIdSchema, youTubeScopeSchema } from "~/lib/youtube-import-input";
 import {
   canonicalYouTubeUrl,
+  channelId,
   isSecureYouTubeVideoUrl,
   parseYouTubeScope,
+  youTubeScopeSchema,
 } from "~/lib/youtube-url";
-import { CHANNEL_IMPORT_LIMIT } from "~/server/domain/channel-import";
+import { useBrowserImport } from "./use-browser-import";
+import { extensionIdSchema, importJobIdSchema } from "~/lib/browser-import";
+import { canRetryImport } from "~/server/domain/channel-import";
 import { api } from "~/trpc/react";
 
 const importQuery = {
   import: parseAsString,
+  ext: createParser({ parse: (value) => extensionIdSchema.safeParse(value).data ?? null, serialize: (value) => value }),
   job: createParser({
     parse: (value) => importJobIdSchema.safeParse(value).data ?? null,
     serialize: (value) => value,
@@ -58,44 +66,78 @@ const importQuery = {
 /** User-owned source library plus the durable YouTube import workflow. */
 export function SourcesPage() {
   const utils = api.useUtils();
-  const { isSignedIn } = useAuth();
+  const { isSignedIn, userId } = useAuth();
   const [scope, setScope] = useState("");
   const [sourceError, setSourceError] = useState<string | null>(null);
   // Set when the user leaves a Chrome handoff, so the manual field mounts focused.
   const [focusManualField, setFocusManualField] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [activeCreator, setActiveCreator] = useState("all");
-  const [{ import: linkedInput, job: selectedJobId }, setImportQuery] =
+  const [{ import: linkedInput, job: selectedJobId, ext: linkedExtension }, setImportQuery] =
     useQueryStates(importQuery);
+  const [extensionId, setExtensionId] = useState<string | null>(null);
+  // The count field's raw text; null shows the maximum. The form validates it natively on submit.
+  const [importCount, setImportCount] = useState<string | null>(null);
+  useEffect(() => {
+    // Remembering the extension is best-effort: denied storage must not take down manual imports.
+    try {
+      const saved = extensionIdSchema.safeParse(linkedExtension ?? localStorage.getItem("nexus-extension-id"));
+      if (!saved.success) return;
+      setExtensionId(saved.data);
+      localStorage.setItem("nexus-extension-id", saved.data);
+    } catch {}
+  }, [linkedExtension]);
+  const browser = useBrowserImport(extensionId, userId, (jobId) => {
+    void setImportQuery({ import: null, job: jobId });
+  });
+  const capacity = api.imports.capacity.useQuery(undefined, { enabled: Boolean(isSignedIn) });
   const handoff = linkedInput ? canonicalYouTubeUrl(linkedInput) : null;
+  const handoffTarget = handoff ? parseYouTubeScope(handoff) : null;
+  const maximumBrowserCount = Math.min(capacity.data?.remaining ?? 0, browser.discovery?.videoIds.length ?? 0);
   const returnParams = new URLSearchParams();
   const pendingSource = handoff ?? canonicalYouTubeUrl(scope);
   if (pendingSource) returnParams.set("import", pendingSource);
   if (selectedJobId) returnParams.set("job", selectedJobId);
+  const returnExtension = linkedExtension ?? extensionId;
+  if (returnExtension) returnParams.set("ext", returnExtension);
   const returnUrl = returnParams.size ? `/sources?${returnParams}` : "/sources";
-  const activeJobIds = useRef(new Set<string>());
 
+  const discoveryTarget = useRef<string | null>(null);
+  // "Try again" after a failed lookup refreshes capacity and bumps this, so the same target is looked up once more.
+  const [lookupAttempt, setLookupAttempt] = useState(0);
+  useEffect(() => { discoveryTarget.current = null; }, [userId]);
+  useEffect(() => {
+    // A lookup waits for a capacity refresh, so it never skips against a stale library.
+    if (!handoff || !isSignedIn || !extensionId || !capacity.data || capacity.isFetching || browser.busy) return;
+    // Library changes (a removal, a finished import, another tab taking the last slot) drop the old
+    // lookup and its error, then look up again against the new skip list while a slot remains.
+    const key = `${userId}:${handoff}:${extensionId}:${capacity.data.used}:${capacity.data.skipIds.length}:${lookupAttempt}`;
+    if (discoveryTarget.current === key) return;
+    discoveryTarget.current = key;
+    browser.clearDiscovery(); setImportCount(null);
+    const target = parseYouTubeScope(handoff);
+    if (capacity.data.remaining > 0) {
+      if (target?.kind === "video") void browser.resolveVideo(target.id, capacity.data.skipIds);
+      else void browser.discover(handoff, capacity.data.remaining, capacity.data.skipIds);
+    }
+  }, [handoff, isSignedIn, extensionId, capacity.data, capacity.isFetching, browser, userId, lookupAttempt]);
   const sources = api.imports.sources.useQuery();
+  // Poll every active job from persisted state, so a reload keeps following an accepted upload.
   const jobs = api.imports.list.useQuery(undefined, {
     refetchInterval: (query) =>
-      query.state.data?.some((job) => isActiveImport(job.status))
-        ? 2_500
-        : false,
+      query.state.data?.some((job) => isActiveImport(job.status)) ? 2_500 : false,
   });
   const selectedJob = api.imports.byId.useQuery(
     { jobId: selectedJobId ?? "00000000-0000-4000-8000-000000000000" },
     {
       enabled: Boolean(isSignedIn && selectedJobId),
       refetchInterval: (query) =>
-        query.state.data && isActiveImport(query.state.data.status)
-          ? 2_500
-          : false,
+        query.state.data && isActiveImport(query.state.data.status) ? 2_500 : false,
     },
   );
 
   const startImport = api.imports.start.useMutation({
     onSuccess: ({ jobId }) => {
-      activeJobIds.current.add(jobId);
       void setImportQuery({ import: null, job: jobId });
       setSourceError(null);
       setScope("");
@@ -107,7 +149,6 @@ export function SourcesPage() {
     startImport.error?.data?.zodError?.fieldErrors;
   const retryImport = api.imports.retryFailures.useMutation({
     onSuccess: ({ jobId }) => {
-      activeJobIds.current.add(jobId);
       void utils.imports.byId.invalidate({ jobId });
       void utils.imports.list.invalidate();
     },
@@ -115,28 +156,31 @@ export function SourcesPage() {
   const removeSource = api.imports.removeSource.useMutation({
     onSuccess: () => {
       void utils.imports.sources.invalidate();
+      void utils.imports.capacity.invalidate();
     },
   });
 
+  // The library and its capacity change whenever a video settles or a job ends, on either import path.
+  const settled = jobs.data
+    ?.map((job) => `${job.id}:${job.status}:${job.summary.ingested + job.summary.skipped + job.summary.failed}`)
+    .join();
+  const lastSettled = useRef(settled);
   useEffect(() => {
-    if (!jobs.data) return;
-    const nextActiveIds = new Set(
-      jobs.data
-        .filter((job) => isActiveImport(job.status))
-        .map((job) => job.id),
-    );
-    const importFinished = [...activeJobIds.current].some(
-      (jobId) => !nextActiveIds.has(jobId),
-    );
-    activeJobIds.current = nextActiveIds;
-    if (importFinished) void utils.imports.sources.invalidate();
-  }, [jobs.data, utils.imports.sources]);
+    if (settled === lastSettled.current) return;
+    const firstLoad = lastSettled.current === undefined;
+    lastSettled.current = settled;
+    if (firstLoad) return;
+    void utils.imports.sources.invalidate();
+    void utils.imports.capacity.invalidate();
+  }, [settled, utils]);
 
   /** Drop only the Chrome handoff target; any selected job stays open. */
   function discardHandoff() {
     setSourceError(null);
     startImport.reset();
     setFocusManualField(true);
+    browser.clearDiscovery();
+    discoveryTarget.current = null;
     void setImportQuery({ import: null });
   }
 
@@ -206,14 +250,25 @@ export function SourcesPage() {
             <ChromeImport
               url={handoff}
               returnUrl={returnUrl}
-              pending={startImport.isPending}
-              onImport={() => startImport.mutate({ scope: handoff })}
+              pending={browser.busy}
+              disabled={!extensionId || !capacity.data || capacity.data.remaining === 0 || !browser.discovery?.videoIds.length}
+              discovery={browser.discovery}
+              maximum={maximumBrowserCount}
+              count={importCount}
+              onCount={setImportCount}
+              onImport={() => void browser.start(handoff, handoffTarget?.kind === "video" ? 1 : Number(importCount ?? maximumBrowserCount))}
               onUseAnotherSource={discardHandoff}
             />
           )}
 
           {/* Imports need an account; guests browse the shared catalog below. */}
           <Show when="signed-in">
+            {handoff && !extensionId && <p role="alert" className="mt-3 text-sm text-muted-foreground">Update or reload the Nexus extension and open this source from Chrome again.</p>}
+            {handoff && handoffTarget?.kind === "video" && browser.discovery?.skipped === 1 && <p className="mt-3 text-sm text-muted-foreground">This video is already in your library.</p>}
+            {capacity.isLoading && <p className="mt-3 text-sm text-muted-foreground">Checking your library limit…</p>}
+            {capacity.error && <p role="alert" className="mt-3 text-sm text-destructive">Could not load your library limit. <button className="underline" onClick={() => void capacity.refetch()}>Try again</button></p>}
+            {capacity.data && <p className="mt-3 text-sm text-muted-foreground">{capacity.data.used} of {countLabel(capacity.data.limit, "library video")} used · {countLabel(capacity.data.remaining, "slot")} available. {capacity.data.remaining === 0 && <a href="https://github.com/builtbyrishabh/nexus#run-locally" className="underline">Remove a video or raise your self-hosted limit.</a>}</p>}
+            {browser.error && <p role="alert" className="mt-3 text-sm text-destructive">{browser.error} {handoff && <button className="underline" onClick={() => { void capacity.refetch(); setLookupAttempt((attempt) => attempt + 1); }}>Try again</button>}</p>}
             {!handoff && (
               <form
                 className="flex flex-col gap-2 sm:flex-row"
@@ -278,7 +333,7 @@ export function SourcesPage() {
               <h2 className="text-lg font-semibold">Your library</h2>
               {sources.data && (
                 <span className="ml-auto text-sm text-muted-foreground">
-                  {sources.data.length} {sources.data.length === 1 ? "video" : "videos"}
+                  {countLabel(sources.data.length, "video")}
                 </span>
               )}
               <ChevronDown
@@ -432,7 +487,7 @@ export function SourcesPage() {
                     >
                       <div className="flex items-center justify-between gap-3">
                         <p className="truncate text-sm font-medium">
-                          {job.creatorHandle ? `@${job.creatorHandle}` : job.scope}
+                          {job.creatorHandle && !channelId.test(job.creatorHandle) ? `@${job.creatorHandle}` : job.scope}
                         </p>
                         <span className="flex items-center gap-1 text-xs text-muted-foreground">
                           {active ? (
@@ -447,9 +502,9 @@ export function SourcesPage() {
                       </div>
                       <Progress value={progress} className="mt-3" />
                       <p className="mt-2 text-xs text-muted-foreground">
-                        {job.summary.ingested} indexed · {job.summary.skipped}{" "}
-                        {ALREADY_INDEXED_LABEL} · {job.summary.processing} processing ·{" "}
-                        {job.summary.failed} failed
+                        {job.summary.ingested} ready · {job.summary.skipped}{" "}
+                        {ALREADY_INDEXED_LABEL} · {job.summary.processing} indexing ·{" "}
+                        {job.summary.queued} {queuedPhrase(job.inputMode)} · {job.summary.failed} failed
                       </p>
                     </button>
                   );
@@ -457,7 +512,7 @@ export function SourcesPage() {
               </div>
             ) : (
               <div className="rounded-2xl border border-dashed p-6 text-sm text-muted-foreground">
-                Your imports will appear here and continue even if you leave this page.
+                Accepted captions keep indexing if you leave. Resume capture here for videos still waiting for Chrome.
               </div>
             )}
           </section>
@@ -478,21 +533,19 @@ export function SourcesPage() {
                   {selectedJob.data.scope}
                 </h2>
               </div>
-              {(selectedJob.data.status === "queued" ||
-                selectedJob.data.status === "failed" ||
-                (selectedJob.data.status === "completed" &&
-                  selectedJob.data.summary.failed > 0)) && (
-                <Button
-                  variant="outline"
-                  onClick={() => retryImport.mutate({ jobId: selectedJobId })}
-                  disabled={retryImport.isPending}
-                >
-                  <RefreshCw className={retryImport.isPending ? "animate-spin" : ""} />
-                  {selectedJob.data.status === "queued"
-                    ? "Relaunch queued job"
-                    : "Retry failed videos"}
-                </Button>
-              )}
+              <div className="flex flex-wrap gap-2">
+                {selectedJob.data.inputMode === "browser" && selectedJob.data.summary.queued > 0 && (
+                  <Button variant="outline" onClick={() => void browser.resume(selectedJobId)} disabled={browser.busy}>Resume capture</Button>
+                )}
+                {canRetryImport(selectedJob.data.status, selectedJob.data.summary.failed, selectedJob.data.inputMode) && (
+                  <Button variant="outline" onClick={() => selectedJob.data.inputMode === "browser"
+                    ? void browser.resume(selectedJobId, true) : retryImport.mutate({ jobId: selectedJobId })}
+                    disabled={retryImport.isPending || browser.busy}>
+                    <RefreshCw className={retryImport.isPending ? "animate-spin" : ""} />
+                    {selectedJob.data.status === "queued" ? "Relaunch queued job" : "Retry failed videos"}
+                  </Button>
+                )}
+              </div>
             </div>
 
             <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -500,7 +553,7 @@ export function SourcesPage() {
                 <div key={label} className="rounded-xl bg-muted/60 p-3">
                   <p className="text-xl font-semibold tabular-nums">{value}</p>
                   <p className="mt-1 text-xs text-muted-foreground first-letter:uppercase">
-                    {label === "skipped" ? ALREADY_INDEXED_LABEL : label}
+                    {label === "skipped" ? ALREADY_INDEXED_LABEL : label === "ingested" ? "Ready" : label === "queued" ? queuedLabel(selectedJob.data.inputMode) : label === "processing" ? "Indexing" : label}
                   </p>
                 </div>
               ))}
@@ -527,7 +580,7 @@ export function SourcesPage() {
                     <div key={item.id} className="rounded-xl border p-3 text-sm">
                       <p className="font-medium">{item.title ?? item.videoId}</p>
                       <p className="mt-1 text-xs text-destructive">
-                        {item.error ?? "This video could not be imported."}
+                        {importItemError(item.error)}
                       </p>
                     </div>
                   ))}
@@ -567,10 +620,16 @@ function ChromeImport({
   pending,
   onImport,
   onUseAnotherSource,
+  disabled, discovery, maximum, count, onCount,
 }: {
   url: string;
   returnUrl: string;
   pending: boolean;
+  disabled: boolean;
+  discovery: import("~/lib/browser-import").BrowserDiscovery | null;
+  maximum: number;
+  count: string | null;
+  onCount: (count: string) => void;
   onImport: () => void;
   onUseAnotherSource: () => void;
 }) {
@@ -582,7 +641,7 @@ function ChromeImport({
     <div className="flex flex-col gap-4 rounded-xl border bg-muted/40 p-4 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 space-y-1">
         <p className="font-medium">
-          {isVideo ? "Current YouTube video" : `Up to ${CHANNEL_IMPORT_LIMIT} recent YouTube videos`}
+          {isVideo ? "Current YouTube video" : discovery?.creator.author ?? "Latest new YouTube videos"}
         </p>
         <a
           href={url}
@@ -601,11 +660,23 @@ function ChromeImport({
           <p className="text-sm text-muted-foreground">Sign in, then confirm the import here.</p>
         </Show>
       </div>
-      <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
+      {/* Submitting validates the count natively: a whole number from 1 to the maximum. */}
+      <form
+        className="flex shrink-0 flex-col gap-2"
+        onSubmit={(event) => { event.preventDefault(); onImport(); }}
+      >
+        {!isVideo && discovery && <>
+          <p role="status" className="text-sm text-muted-foreground">Found {countLabel(discovery.videoIds.length, "new video")} · skipped {discovery.skipped} already in your library</p>
+          {maximum > 0 ? <label className="space-y-1 text-sm">Videos to import
+            <Input type="number" inputMode="numeric" required min={1} max={maximum} step={1} value={count ?? maximum}
+              onChange={(event) => onCount(event.currentTarget.value)} />
+          </label> : discovery.exhausted && !discovery.videoIds.length && <p className="text-sm text-muted-foreground">{discovery.skipped ? "You already have every video from this channel." : "This channel has no videos to import."}</p>}
+        </>}
+
         <Show when="signed-in">
-          <Button type="button" className="h-10" onClick={onImport} disabled={pending}>
+          <Button type="submit" className="h-10" disabled={pending || disabled}>
             {pending && <Loader2 className="motion-safe:animate-spin" aria-hidden />}
-            {pending ? "Starting import…" : isVideo ? "Import video" : "Import latest videos"}
+            {pending ? discovery ? "Starting import…" : isVideo ? "Checking video…" : "Finding new videos…" : isVideo ? "Import video" : "Import latest videos"}
           </Button>
         </Show>
         <Show when="signed-out">
@@ -620,7 +691,7 @@ function ChromeImport({
         >
           Use another source
         </Button>
-      </div>
+      </form>
     </div>
   );
 }

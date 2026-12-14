@@ -172,6 +172,8 @@ describe("ingestSource — library imports", () => {
     expect(loader.loadTranscript).not.toHaveBeenCalled();
     expect(loader.loadMeta).not.toHaveBeenCalled();
     expect(mocks.set).not.toHaveBeenCalled();
+    const identity = mocks.findFirst.mock.calls[0]?.[0] as { where: SQL };
+    expect(sqlOf(identity.where).sql).toContain('"uploader_id" is null');
   });
 
   it("stores newly indexed library content as private even for a shared creator", async () => {
@@ -181,9 +183,11 @@ describe("ingestSource — library imports", () => {
     await expect(ingestSource(ref, loader, {
       intent: "library-import",
       creatorHandle: "alexhormozi",
+      browserImport: { uploaderId: "user-a" },
     })).resolves.toMatchObject({ status: "ingested", sourceId: "source-1", chunks: 1 });
     expect(mocks.insertValues).toHaveBeenCalledWith(expect.objectContaining({
       externalId: ref.externalId,
+      uploaderId: "user-a",
       creatorHandle: "alexhormozi",
       metadata: { provenance: "captions", visibility: "private" },
     }));

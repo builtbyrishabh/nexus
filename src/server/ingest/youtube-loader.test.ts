@@ -2,10 +2,9 @@ import {
   YoutubeTranscriptTooManyRequestError,
   YoutubeTranscriptVideoUnavailableError,
 } from "youtube-transcript";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import {
-  creatorHandleOf,
   toSeconds,
   toVideoId,
   youtubeLoader,
@@ -43,22 +42,6 @@ describe("toVideoId — one identity for URL or ID", () => {
     expect(() => toVideoId("not a video")).toThrow();
     expect(() => toVideoId("https://example.com/watch?v=UF8uR6Z6KLc")).toThrow();
     expect(() => toVideoId("https://www.youtube.com/watch?v=too-short")).toThrow();
-  });
-});
-
-describe("creatorHandleOf — canonical creator identity", () => {
-  it("uses YouTube's canonical vanity handle", () => {
-    expect(
-      creatorHandleOf(
-        "https://www.youtube.com/@AlexHormozi",
-        "UC-fallback",
-      ),
-    ).toBe("alexhormozi");
-  });
-
-  it("falls back to the stable channel id", () => {
-    expect(creatorHandleOf(undefined, "UC-stable")).toBe("UC-stable");
-    expect(creatorHandleOf("not a url", "UC-stable")).toBe("UC-stable");
   });
 });
 
@@ -200,6 +183,7 @@ describe("loadTranscript — captions first, STT only behind every guard", () =>
     mocks.env.TRANSCRIBE_FALLBACK = true;
     videoOf(5 * 60);
     const stderr = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    onTestFinished(() => stderr.mockRestore());
 
     await expect(youtubeLoader.loadTranscript(ref)).resolves.toEqual({
       segments: [{ text: "Hello world.", startSec: 0, endSec: 1 }],
@@ -210,7 +194,6 @@ describe("loadTranscript — captions first, STT only behind every guard", () =>
     expect(mocks.download).toHaveBeenCalledWith(expect.objectContaining({ type: "audio" }));
     expect(mocks.transcribe).toHaveBeenCalledTimes(1);
     expect(Array.from(mocks.transcribe.mock.calls[0]![0].audio as Uint8Array)).toEqual([1, 2, 3]);
-    stderr.mockRestore();
   });
 
   it("an empty caption track fails without starting paid transcription", async () => {
@@ -230,23 +213,23 @@ describe("loadTranscript — captions first, STT only behind every guard", () =>
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
       content: [{ text: "Real caption", offset: 12500, duration: 2500 }],
     }));
+    onTestFinished(() => fetchSpy.mockRestore());
     await expect(youtubeLoader.loadTranscript(ref)).resolves.toEqual({
       provenance: "captions",
       segments: [{ text: "Real caption", startSec: 12.5, endSec: 15 }],
     });
     expect(mocks.getBasicInfo).not.toHaveBeenCalled();
     expect(mocks.transcribe).not.toHaveBeenCalled();
-    fetchSpy.mockRestore();
   });
 
   it("reports missing Supadata captions without trying AssemblyAI", async () => {
     mocks.env.SUPADATA_API_KEY = "test-key";
     mocks.env.TRANSCRIBE_FALLBACK = true;
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({}, { status: 206 }));
+    onTestFinished(() => fetchSpy.mockRestore());
     await expect(youtubeLoader.loadTranscript(ref)).rejects.toThrow(/no native captions/);
     expect(mocks.getBasicInfo).not.toHaveBeenCalled();
     expect(mocks.transcribe).not.toHaveBeenCalled();
-    fetchSpy.mockRestore();
   });
 });
 
@@ -271,10 +254,16 @@ describe("loadMeta — metadata survives disabled embedding", () => {
     expect(mocks.getBasicInfo).not.toHaveBeenCalled();
   });
 
-  it("uses Innertube locally and keeps oEmbed's title when only the author is missing", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ title: "oEmbed title" }));
+  it("uses Innertube locally and keeps oEmbed's title and handle when only the author is missing", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json({ title: "oEmbed title", author_url: "https://www.youtube.com/@AlexHormozi" }),
+    );
     mocks.getBasicInfo.mockResolvedValue({ basic_info: { title: "Innertube title", author: "Alex Hormozi" } });
-    await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({ title: "oEmbed title", author: "Alex Hormozi" });
+    await expect(youtubeLoader.loadMeta(ref)).resolves.toMatchObject({
+      title: "oEmbed title",
+      author: "Alex Hormozi",
+      creatorHandle: "alexhormozi",
+    });
   });
 
   it("keeps each usable field when the other is blank and the fallback is down", async () => {

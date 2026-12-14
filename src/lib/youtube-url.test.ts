@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { youTubeScopeSchema } from "./youtube-import-input";
 import {
   canonicalYouTubeUrl,
+  creatorHandleOf,
   isSecureYouTubeVideoUrl,
   parseYouTubeScope,
   youTubeEmbedUrl,
+  youTubeScopeSchema,
   youTubeVideoId,
 } from "./youtube-url";
 
@@ -97,5 +98,20 @@ describe("YouTube scopes", () => {
 
     expect(parseYouTubeScope(url)).toMatchObject({ kind: "video", id: videoId });
     expect(youTubeScopeSchema.safeParse(url).success).toBe(accepted);
+  });
+});
+
+describe("creatorHandleOf — one creator identity for server and Chrome", () => {
+  it.each([
+    ["https://www.youtube.com/@AlexHormozi", "alexhormozi"],
+    ["@AlexHormozi", "alexhormozi"],
+    // oEmbed `author_url` and channel `ownerUrls` forms.
+    ["http://www.youtube.com/@TED", "ted"],
+    ["https://www.youtube.com/@Caf%C3%A9Cr%C3%A8me", "cafécrème"],
+    ["https://www.youtube.com/channel/UCAuUUnT6oDeKwE6v1NGQxug", "UCAuUUnT6oDeKwE6v1NGQxug"],
+    [undefined, "UC-stable"],
+    ["not a url", "UC-stable"],
+  ])("%s → %s", (vanity, handle) => {
+    expect(creatorHandleOf(vanity, "UC-stable")).toBe(handle);
   });
 });

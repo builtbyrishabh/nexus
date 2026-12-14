@@ -11,6 +11,7 @@ import {
   text,
   timestamp,
   uniqueIndex,
+  unique,
   uuid,
   vector,
 } from "drizzle-orm/pg-core";
@@ -58,7 +59,8 @@ export const source = createTable(
     // New ownership writes go exclusively to userSource.
     userId: text("user_id"),
     kind: sourceKind("kind").notNull().default("youtube_video"),
-    externalId: text("external_id").notNull(), // videoId; unique per kind
+    externalId: text("external_id").notNull(), // Real upstream video ID.
+    uploaderId: text("uploader_id"), // Immutable private namespace; NULL is canonical.
     title: text("title").notNull(),
     url: text("url").notNull(),
     author: text("author"), // channel name (free-text, as the platform reports it)
@@ -76,13 +78,13 @@ export const source = createTable(
   },
   (t) => [
     index("source_user_idx").on(t.userId),
-    uniqueIndex("source_kind_external_idx").on(t.kind, t.externalId),
+    unique("source_kind_external_uploader_unique").on(t.kind, t.externalId, t.uploaderId).nullsNotDistinct(),
     // Retrieval filters by creator scope; index the scope column.
     index("source_creator_idx").on(t.creatorHandle),
   ],
 );
 
-/** Which canonical sources an authenticated Clerk user may search. */
+/** Which sources an authenticated Clerk user may search. */
 export const userSource = createTable(
   "user_source",
   {
@@ -104,6 +106,7 @@ export const channelImport = createTable(
     id: uuid("id").primaryKey().defaultRandom(),
     userId: text("user_id").notNull(),
     scope: text("scope").notNull(),
+    inputMode: text("input_mode").$type<"server" | "browser">().notNull().default("server"),
     status: channelImportStatus("status").notNull().default("queued"),
     creatorHandle: text("creator_handle"),
     workflowRunId: text("workflow_run_id"),

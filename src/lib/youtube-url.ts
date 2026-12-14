@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 /** A bare YouTube video ID, as it appears in `watch?v=`. */
 export const youtubeVideoId = /^[A-Za-z0-9_-]{11}$/;
 export const channelId = /^UC[A-Za-z0-9_-]{22}$/;
@@ -50,6 +52,14 @@ export function parseYouTubeScope(input: string): YouTubeScope | null {
   return id && youtubeVideoId.test(id) ? { kind: "video", id, url } : null;
 }
 
+export const youTubeScopeSchema = z.string().trim()
+  .min(1, "Enter a YouTube source.")
+  .max(500, "Enter a YouTube source of 500 characters or fewer.")
+  .refine(
+    (value) => parseYouTubeScope(value) !== null,
+    "Enter a YouTube channel URL, @handle, channel ID, or video.",
+  );
+
 /** Only verified HTTPS video links can supply media or outbound destinations. */
 export function youTubeVideoId(value: string): string | null {
   const scope = parseYouTubeScope(value);
@@ -62,6 +72,11 @@ export function isSecureYouTubeVideoUrl(value: string): boolean {
 
 export function youTubeThumbnail(id: string, size: "hqdefault" | "maxresdefault") {
   return `https://i.ytimg.com/vi/${id}/${size}.jpg`;
+}
+
+/** YouTube's oEmbed answer names the video's channel URL (`author_url`) without an API key. */
+export function youTubeOembedUrl(id: string) {
+  return `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`;
 }
 
 export function youTubeEmbedUrl(id: string, startSec?: number) {
@@ -79,4 +94,30 @@ export function canonicalYouTubeUrl(input: string): string | null {
   const segments = scope.url.pathname.split("/");
   const path = segments[1]?.startsWith("@") ? segments.slice(0, 2) : segments.slice(0, 3);
   return `https://www.youtube.com${path.join("/")}`;
+}
+
+/**
+ * Nexus's one creator identity: YouTube's @handle lowercased, else the stable channel ID.
+ * `vanity` is YouTube's own channel URL (oEmbed `author_url`, a channel's `ownerUrls` or vanity URL).
+ */
+export function creatorHandleOf(
+  vanity: string | undefined,
+  channelId: string,
+): string {
+  return creatorHandleOfUrl(vanity) || channelId;
+}
+
+/** The creator a YouTube channel URL names (lowercased @handle or channel ID), if it names one. */
+export function creatorHandleOfUrl(vanity: string | undefined): string | undefined {
+  const creator = vanity ? parseYouTubeScope(vanity) : null;
+  if (creator?.kind !== "channel-url") return undefined;
+  const [, prefix, id] = creator.url.pathname.split("/");
+  if (prefix === "channel") return id;
+  if (prefix?.startsWith("@")) {
+    try {
+      return decodeURIComponent(prefix.slice(1)).toLowerCase();
+    } catch {
+      return undefined;
+    }
+  }
 }

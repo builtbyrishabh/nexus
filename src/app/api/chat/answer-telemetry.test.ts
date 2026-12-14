@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   tasks: [] as Array<() => Promise<void>>,
@@ -14,6 +14,7 @@ beforeEach(() => { vi.clearAllMocks(); mocks.tasks.length = 0; });
 describe("native chat terminal callbacks", () => {
   it.each(["completed", "aborted", "failed"] as const)("reports %s exactly once", async (outcome) => {
     const clock = vi.spyOn(performance, "now");
+    onTestFinished(() => clock.mockRestore());
     const controller = new AbortController();
     clock.mockReturnValue(1_000);
     const telemetry = answerTelemetry("user", "thread", "client-turn", controller.signal);
@@ -37,7 +38,6 @@ describe("native chat terminal callbacks", () => {
       },
     });
     expect(mocks.captureException).toHaveBeenCalledTimes(outcome === "failed" ? 1 : 0);
-    clock.mockRestore();
   });
 
   it("classifies an error after a client abort as aborted, without inventing first text", async () => {
