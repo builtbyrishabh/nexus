@@ -1,9 +1,8 @@
 name: Eval
 
-# Runs the golden set (`pnpm eval`) when a pull request changes how answers are made, and posts
-# the scores on the pull request. Answers come from the production agent and model; only the
-# judge runs on the ChatGPT subscription, through the same credential proxy as PR screenshots.
-# Not a required check: a red run means the gate thresholds failed, which can be judge noise.
+# Runs the golden set when a pull request changes how answers are made, then scores the same
+# answers with DeepEval. The Mastra judge uses the subscription proxy. DeepEval uses AI Gateway.
+# The golden set controls the quality gate. DeepEval's scores are advisory.
 # Run it by hand: gh workflow run eval.yml --ref <branch>
 on:
   pull_request:
@@ -15,6 +14,8 @@ on:
       - src/server/gateway-model.ts
       - src/env.js
       - scripts/eval.ts
+      - scripts/score-deepeval.py
+      - scripts/deepeval-requirements.txt
       - .github/workflows/eval.yml
   workflow_dispatch:
 
@@ -64,13 +65,33 @@ jobs:
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
           EVAL_CODEX_BASE_URL: http://127.0.0.1:18898/backend-api/codex
         run: |
-          set -o pipefail
-          pnpm eval | tee "$RUNNER_TEMP/eval.log"
+          set -euo pipefail
+          report="$RUNNER_TEMP/eval-cases.json"
+          status=0
+          pnpm eval --report "$report" | tee "$RUNNER_TEMP/eval.log" || status=$?
+          if [[ -s "$report" ]]; then
+            echo "report_ready=true" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$status"
+      - name: Score the same answers with DeepEval
+        id: deepeval
+        if: ${{ !cancelled() && steps.eval.outputs.report_ready == 'true' }}
+        env:
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          DEEPEVAL_TELEMETRY_OPT_OUT: '1'
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/deepeval"
+          python="$RUNNER_TEMP/deepeval/bin/python"
+          "$python" -m pip install -r scripts/deepeval-requirements.txt
+          cd "$RUNNER_TEMP"
+          "$python" "$GITHUB_WORKSPACE/scripts/score-deepeval.py" eval-cases.json deepeval.md
       - name: Post the scores
         if: ${{ !cancelled() && steps.eval.outcome != 'skipped' }}
         env:
           GH_TOKEN: ${{ github.token }}
           OUTCOME: ${{ steps.eval.outcome }}
+          DEEPEVAL_OUTCOME: ${{ steps.deepeval.outcome }}
           PR: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
@@ -87,6 +108,13 @@ jobs:
             grep -E '^  [a-z]' "$log" || echo "(no summary; see the run log)"
             grep -E '^▸ .*✗' "$log" | cut -c1-200 || true
             echo '```'
+            if [[ $DEEPEVAL_OUTCOME == success ]]; then
+              echo
+              cat "$RUNNER_TEMP/deepeval.md"
+            elif [[ $DEEPEVAL_OUTCOME == failure ]]; then
+              echo
+              echo 'DeepEval failed to produce scores. See the run log.'
+            fi
           } > "$RUNNER_TEMP/comment.md"
           cat "$RUNNER_TEMP/comment.md" >> "$GITHUB_STEP_SUMMARY"
           if [[ -n $PR ]]; then

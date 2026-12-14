@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { isSecureYouTubeVideoUrl, parseYouTubeScope, youTubeEmbedUrl, youTubeScopeSchema, youTubeVideoId } from "./youtube-url";
+import {
+  canonicalYouTubeUrl,
+  creatorHandleOf,
+  isSecureYouTubeVideoUrl,
+  parseYouTubeScope,
+  youTubeEmbedUrl,
+  youTubeScopeSchema,
+  youTubeVideoId,
+} from "./youtube-url";
 
 const videoId = "UF8uR6Z6KLc";
 const channelId = "UC0123456789abcdefghijkl";
@@ -41,6 +49,8 @@ describe("YouTube scopes", () => {
   });
 
   it.each([
+    "",
+    "   ",
     "youtube.com/@hormozi",
     "https://www.youtube.com/playlist?list=PLxyz",
     "https://www.youtube.com/shorts/too-short",
@@ -55,6 +65,7 @@ describe("YouTube scopes", () => {
     expect(youTubeScopeSchema.safeParse(value).success).toBe(false);
     expect(youTubeVideoId(value)).toBeNull();
     expect(isSecureYouTubeVideoUrl(value)).toBe(false);
+    expect(canonicalYouTubeUrl(value)).toBeNull();
   });
 
   it("accepts a legacy HTTP video URL for import only", () => {
@@ -62,5 +73,45 @@ describe("YouTube scopes", () => {
     expect(youTubeScopeSchema.safeParse(value).success).toBe(true);
     expect(youTubeVideoId(value)).toBeNull();
     expect(isSecureYouTubeVideoUrl(value)).toBe(false);
+  });
+
+  it("only hands the video or channel identity to Nexus", () => {
+    expect(canonicalYouTubeUrl(`https://youtu.be/${videoId}?si=tracking#fragment`))
+      .toBe(`https://www.youtube.com/watch?v=${videoId}`);
+    expect(canonicalYouTubeUrl("https://m.youtube.com/@creator/videos?tracking=private"))
+      .toBe("https://www.youtube.com/@creator");
+    expect(canonicalYouTubeUrl(channelId))
+      .toBe(`https://www.youtube.com/channel/${channelId}`);
+  });
+
+  it.each([
+    [`channel/${channelId}`, "videos"],
+    ["c/ChannelName", "featured"],
+    ["user/ChannelName", "shorts"],
+  ])("preserves the complete %s identity when removing a tab suffix", (identity, tab) => {
+    expect(canonicalYouTubeUrl(`https://m.youtube.com/${identity}/${tab}?view=0`))
+      .toBe(`https://www.youtube.com/${identity}`);
+  });
+
+  it.each([[500, true], [501, false]])("validates a %i-character video URL", (length, accepted) => {
+    const url = `https://www.youtube.com/watch?v=${videoId}&si=`.padEnd(length, "a");
+
+    expect(parseYouTubeScope(url)).toMatchObject({ kind: "video", id: videoId });
+    expect(youTubeScopeSchema.safeParse(url).success).toBe(accepted);
+  });
+});
+
+describe("creatorHandleOf — one creator identity for server and Chrome", () => {
+  it.each([
+    ["https://www.youtube.com/@AlexHormozi", "alexhormozi"],
+    ["@AlexHormozi", "alexhormozi"],
+    // oEmbed `author_url` and channel `ownerUrls` forms.
+    ["http://www.youtube.com/@TED", "ted"],
+    ["https://www.youtube.com/@Caf%C3%A9Cr%C3%A8me", "cafécrème"],
+    ["https://www.youtube.com/channel/UCAuUUnT6oDeKwE6v1NGQxug", "UCAuUUnT6oDeKwE6v1NGQxug"],
+    [undefined, "UC-stable"],
+    ["not a url", "UC-stable"],
+  ])("%s → %s", (vanity, handle) => {
+    expect(creatorHandleOf(vanity, "UC-stable")).toBe(handle);
   });
 });

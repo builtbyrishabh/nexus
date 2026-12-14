@@ -10,7 +10,7 @@ import {
   useLibraryCreator,
 } from "~/app/_components/creator";
 import { PromptBox } from "~/app/_components/prompt-box";
-import { videoCount } from "~/app/_components/source-view";
+import { countLabel } from "~/app/_components/source-view";
 import { VideoThumbnail } from "~/app/_components/video-thumbnail";
 import { Skeleton } from "~/components/ui/skeleton";
 import { GUEST_DAILY_CHAT_LIMIT } from "~/lib/chat-limits";
@@ -69,7 +69,7 @@ function VideoPreview({ videos }: Pick<LibraryCreator, "videos">) {
         href="/sources"
         className="inline-flex min-h-8 items-center gap-1.5 justify-self-start rounded-md text-sm font-semibold text-muted-foreground hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
       >
-        All {videoCount(videos.length)} <ArrowRight className="size-4" aria-hidden="true" />
+        All {countLabel(videos.length, "video")} <ArrowRight className="size-4" aria-hidden="true" />
       </Link>
     </section>
   );
@@ -125,7 +125,10 @@ export function ChatLanding({ onStart }: { onStart: (text: string) => void }) {
     );
   }
 
-  const { name, handle, videos, starters } = creator;
+  const { name, handle, shared, videos } = creator;
+  const starters = shared
+    ? ["How would Alex get his first 10 clients?", "When should I raise my prices?"]
+    : [`What are ${name}’s most important ideas?`, `What advice does ${name} repeat most often?`];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-3 lg:px-8 lg:pb-0">
@@ -140,7 +143,7 @@ export function ChatLanding({ onStart }: { onStart: (text: string) => void }) {
               <p className="text-lg font-bold tracking-tight lg:text-xl">{name}</p>
               <p className="text-sm font-medium text-muted-foreground">
                 {handle && handle !== name && `${handle} · `}
-                {videoCount(videos.length)}
+                {countLabel(videos.length, "video")}
               </p>
             </div>
           </div>
@@ -180,6 +183,12 @@ export function ChatLanding({ onStart }: { onStart: (text: string) => void }) {
         <VideoPreview videos={videos} />
       </div>
       <CreatorDisclaimer name={name} />
+      <Link
+        href="/benchmarks"
+        className="mb-2 self-center rounded-sm text-xs text-muted-foreground hover:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        Benchmarks
+      </Link>
     </div>
   );
 }

@@ -19,6 +19,7 @@ export const env = createEnv({
    */
   server: {
     DATABASE_URL: z.string().url(),
+    LIBRARY_VIDEO_LIMIT: z.coerce.number().int().positive().default(10),
     NODE_ENV: z
       .enum(["development", "test", "production"])
       .default("development"),
@@ -98,6 +99,7 @@ export const env = createEnv({
     NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA:
       process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA,
     DATABASE_URL: process.env.DATABASE_URL,
+    LIBRARY_VIDEO_LIMIT: process.env.LIBRARY_VIDEO_LIMIT,
     NODE_ENV: process.env.NODE_ENV,
     AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY,
     GEN_MODEL: process.env.GEN_MODEL,

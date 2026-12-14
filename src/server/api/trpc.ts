@@ -33,18 +33,25 @@ export const createTRPCContext = async (opts: { headers: Headers }) => {
   };
 };
 
+/** What a client sees for a failure no procedure meant to show (a database or driver error). */
+export const UNEXPECTED_ERROR_MESSAGE = "Something went wrong on our side. Try again.";
+
 /**
  * 2. INITIALIZATION
  *
  * This is where the tRPC API is initialized, connecting the context and transformer. We also parse
  * ZodErrors so that you get typesafety on the frontend if your procedure fails due to validation
- * errors on the backend.
+ * errors on the backend, and keep unexpected server errors' internals off the wire.
  */
 const t = initTRPC.context<typeof createTRPCContext>().create({
   transformer: superjson,
+  // No procedure throws INTERNAL_SERVER_ERROR on purpose, so its message is internals (SQL and
+  // params): the client gets one generic line. The HTTP route's onError logs the original.
   errorFormatter({ shape, error }) {
+    const unexpected = error.code === "INTERNAL_SERVER_ERROR";
     return {
       ...shape,
+      message: unexpected ? UNEXPECTED_ERROR_MESSAGE : shape.message,
       data: {
         ...shape.data,
         zodError:

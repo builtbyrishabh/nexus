@@ -12,8 +12,11 @@ const mocks = vi.hoisted(() => ({
   set: vi.fn(),
   where: vi.fn(),
   returning: vi.fn(),
-  upsertReturning: vi.fn(),
+  insertValues: vi.fn(),
+  insertReturning: vi.fn(),
   onConflict: vi.fn(),
+  deleteChunks: vi.fn(async () => undefined),
+  findInsertWinner: vi.fn(),
   contextualize: vi.fn(async (_doc: { title: string }, chunks: string[]) => chunks.map(() => "ctx")),
   embed: vi.fn(async (texts: string[]) => texts.map(() => [0])),
 }));
@@ -21,12 +24,20 @@ const mocks = vi.hoisted(() => ({
 vi.mock("~/env", () => ({ env: {} }));
 vi.mock("~/server/db", () => {
   const tx = {
+    query: { source: { findFirst: mocks.findInsertWinner } },
     insert: () => ({
-      values: () => ({
-        onConflictDoUpdate: (config: unknown) => (mocks.onConflict(config), { returning: mocks.upsertReturning }),
-      }),
+      values: (values: unknown) => {
+        mocks.insertValues(values);
+        return {
+          onConflictDoNothing: () => ({ returning: mocks.insertReturning }),
+          onConflictDoUpdate: (config: unknown) => {
+            mocks.onConflict(config);
+            return { returning: mocks.insertReturning };
+          },
+        };
+      },
     }),
-    delete: () => ({ where: async () => undefined }),
+    delete: () => ({ where: mocks.deleteChunks }),
   };
   return {
     db: {
@@ -132,7 +143,7 @@ describe("ingestSource — a lookup outage during a transcript change", () => {
   it("contextualizes with the known title and returns the title the upsert kept", async () => {
     loader.loadMeta.mockResolvedValue({ ...ref, url: "u", title: ref.externalId, author: undefined } as never);
     mocks.findFirst.mockResolvedValueOnce({ ...brokenRow, title: "Known title", author: "Alex Hormozi", contentHash: "old" });
-    mocks.upsertReturning.mockResolvedValueOnce([{ id: "source-1", title: "Known title" }]);
+    mocks.insertReturning.mockResolvedValueOnce([{ id: "source-1", title: "Known title" }]);
     await expect(ingestSource(ref, loader)).resolves.toMatchObject({ status: "ingested", title: "Known title" });
     expect(mocks.contextualize.mock.calls[0]![0]).toMatchObject({ title: "Known title" });
     const { set } = mocks.onConflict.mock.calls[0]![0] as { set: { title: SQL; author: SQL } };
@@ -140,5 +151,61 @@ describe("ingestSource — a lookup outage during a transcript change", () => {
       'case when excluded.title = excluded.external_id then "Nexus_source"."title" else excluded.title end',
     );
     expect(sqlOf(set.author).sql).toBe('coalesce(excluded.author, "Nexus_source"."author")');
+  });
+});
+
+describe("ingestSource — library imports", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    loader.loadMeta.mockResolvedValue(realMeta);
+  });
+
+  it("reuses an indexed source without rewriting its content or metadata", async () => {
+    mocks.findFirst.mockResolvedValueOnce({ ...brokenRow, title: "Shared title" });
+
+    await expect(ingestSource(ref, loader, { intent: "library-import" })).resolves.toMatchObject({
+      status: "skipped",
+      reason: "already-indexed",
+      sourceId: "source-1",
+      title: "Shared title",
+    });
+    expect(loader.loadTranscript).not.toHaveBeenCalled();
+    expect(loader.loadMeta).not.toHaveBeenCalled();
+    expect(mocks.set).not.toHaveBeenCalled();
+    const identity = mocks.findFirst.mock.calls[0]?.[0] as { where: SQL };
+    expect(sqlOf(identity.where).sql).toContain('"uploader_id" is null');
+  });
+
+  it("stores newly indexed library content as private even for a shared creator", async () => {
+    mocks.findFirst.mockResolvedValueOnce(undefined);
+    mocks.insertReturning.mockResolvedValueOnce([{ id: "source-1", title: realMeta.title }]);
+
+    await expect(ingestSource(ref, loader, {
+      intent: "library-import",
+      creatorHandle: "alexhormozi",
+      browserImport: { uploaderId: "user-a" },
+    })).resolves.toMatchObject({ status: "ingested", sourceId: "source-1", chunks: 1 });
+    expect(mocks.insertValues).toHaveBeenCalledWith(expect.objectContaining({
+      externalId: ref.externalId,
+      uploaderId: "user-a",
+      creatorHandle: "alexhormozi",
+      metadata: { provenance: "captions", visibility: "private" },
+    }));
+  });
+
+  it("reuses the winner of a concurrent insert without touching its chunks", async () => {
+    mocks.findFirst.mockResolvedValueOnce(undefined);
+    mocks.insertReturning.mockResolvedValueOnce([]);
+    mocks.findInsertWinner.mockResolvedValueOnce({ id: "winner", title: "Winning title" });
+
+    await expect(ingestSource(ref, loader, { intent: "library-import" })).resolves.toMatchObject({
+      status: "skipped",
+      reason: "already-indexed",
+      sourceId: "winner",
+      title: "Winning title",
+    });
+    expect(mocks.insertValues).toHaveBeenCalledOnce();
+    expect(mocks.onConflict).not.toHaveBeenCalled();
+    expect(mocks.deleteChunks).not.toHaveBeenCalled();
   });
 });

@@ -24,12 +24,11 @@ export function creatorKey(source: {
   return "unknown";
 }
 
-/** Format library counts consistently across chat and the source list. */
-export function videoCount(count: number) {
-  return `${count} ${count === 1 ? "video" : "videos"}`;
-}
-
-/** Select the first named creator’s videos, most recently added first. */
+/**
+ * Select the same creator group as the library tabs, most recently added first. `shared` marks a
+ * creator from the shared catalog (any of their videos is public), which earns the portrait and
+ * the catalog's starter questions.
+ */
 export function libraryCreator(sources: RouterOutputs["imports"]["sources"]) {
   for (const source of sources) {
     const slug = source.creatorHandle?.trim().replace(/^@/, "");
@@ -41,22 +40,20 @@ export function libraryCreator(sources: RouterOutputs["imports"]["sources"]) {
     const videos = sources
       .filter((video) => creatorKey(video) === key)
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-    const presentation = source.isPublic
-      ? {
-          portrait: "/creators/alexhormozi.jpg",
-          starters: ["How would Alex get his first 10 clients?", "When should I raise my prices?"],
-        }
-      : {
-          portrait: null,
-          starters: [
-            `What are ${name}’s most important ideas?`,
-            `What advice does ${name} repeat most often?`,
-          ],
-        };
-    return { name, handle, videos, ...presentation };
+    const shared = videos.some((video) => video.isPublic);
+    return {
+      name,
+      handle,
+      shared,
+      portrait: shared ? "/creators/alexhormozi.jpg" : null,
+      videos,
+    };
   }
   return null;
 }
+
+/** Library imports skip only videos Nexus already indexed, so name skips for the reuse. */
+export const ALREADY_INDEXED_LABEL = "already indexed";
 
 export function isActiveImport(status: ImportOverview["status"]): boolean {
   return activeImportStatuses.includes(
@@ -64,7 +61,26 @@ export function isActiveImport(status: ImportOverview["status"]): boolean {
   );
 }
 
+/** "1 video", "2 videos". */
+export function countLabel(count: number, noun: string): string {
+  return `${count} ${count === 1 ? noun : `${noun}s`}`;
+}
+
+/** Queued browser videos wait for Chrome to capture them; queued server videos wait for the worker. Mid-sentence form. */
+export function queuedPhrase(inputMode: ImportOverview["inputMode"]): string {
+  return inputMode === "browser" ? "waiting for Chrome" : "queued";
+}
+
+/** `queuedPhrase` at the start of a label. Only the first letter changes, so "Chrome" keeps its capital. */
+export function queuedLabel(inputMode: ImportOverview["inputMode"]): string {
+  const phrase = queuedPhrase(inputMode);
+  return phrase.charAt(0).toUpperCase() + phrase.slice(1);
+}
+
 export function importStatusLabel(job: ImportOverview): string {
+  if (job.inputMode === "browser" && job.status === "processing") {
+    return job.summary.queued > 0 && job.summary.processing === 0 ? queuedLabel("browser") : "Indexing";
+  }
   if (job.status === "completed" && job.summary.failed > 0) {
     return "Completed with failures";
   }
@@ -75,4 +91,16 @@ export function importStatusLabel(job: ImportOverview): string {
     completed: "Completed",
     failed: "Failed",
   }[job.status];
+}
+
+/** Acquisition failures stay distinct from server indexing failures. */
+export function importItemError(error: string | null): string {
+  switch (error) {
+    case "missing-captions": return "No captions available for this video.";
+    case "blocked": return "YouTube blocked caption access. Try capturing again in Chrome.";
+    case "timeout": return "Caption capture timed out. Try capturing again.";
+    case "unsupported": return "This YouTube page is unsupported. Update the Nexus extension and retry.";
+    case "parse": return "Captions could not be read. Update the Nexus extension and retry.";
+    default: return error ?? "This video could not be indexed. Retry failed videos to capture it again.";
+  }
 }

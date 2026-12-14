@@ -16,18 +16,22 @@ How well Nexus answers, what each answer costs, and how to rerun the numbers you
 
 ## Results (December 2026)
 
-Full eval, 36 cases, with #63 (eval harness) and #64 (refusals + rerank floor) on rerank v5-fast:
+One full run on [`852a2b2`](https://github.com/builtbyrishabh/nexus/commit/852a2b2) using numbered citations. Mastra and DeepEval 4.3.7 graded the same 29 answerable outputs with GPT-6 Luna. DeepEval used the golden-set notes as short references for contextual precision.
 
-| Metric | Score |
-| --- | --- |
-| Faithfulness | 94.2% |
-| Answer relevancy | 71.6% |
-| Context precision | 95.4% |
-| Refusal accuracy | 100% |
-| Citation accuracy | 100% |
-| Recall@5 (first search) | 81.6% |
-| Cost per message | $0.0005 |
-| Gate | **PASS** |
+| Metric | Nexus eval | DeepEval |
+| --- | ---: | ---: |
+| Faithfulness | 95.3% | 98.4% |
+| Answer relevancy | 73.9% | 89.4% |
+| Context precision | 97.8% | 94.5% |
+| Refusal accuracy | 97.2% (35/36) | — |
+| Citation accuracy | 100% (36/36) | — |
+| Recall@5 (first search) | 78.2% | — |
+| Cost per message | $0.00044 | — |
+| Gate at the current thresholds | **Pass** | Advisory |
+
+The Nexus gate requires 70% faithfulness, 70% answer relevancy, 60% context precision, 95% refusal accuracy, and 95% citation accuracy. The one refusal miss in this run concerned advice about when to hire a CFO.
+
+The scorers apply different rubrics. Their scores are most useful when comparing changes within the same rubric. [Mastra's rubric](https://mastra.ai/reference/evals/answer-relevancy) · [DeepEval's rubric](https://deepeval.com/docs/metrics-answer-relevancy)
 
 ## How we got here
 
@@ -52,9 +56,21 @@ Each row was measured against the previous production path.
 ## Reproduce
 
 ```bash
-pnpm eval              # full eval: agent + judge, prints scores, cost and latency per case
-pnpm eval --retrieval  # retrieval only (recall@5, MRR), no agent or judge, about $0.05
+pnpm eval              # agent and Mastra judge, with per-case scores, cost and latency
+pnpm eval --retrieval  # retrieval only, with recall@5 and MRR
 ```
 
-The eval needs a populated database and an `AI_GATEWAY_API_KEY`; see the README's
-[Run locally](../README.md#run-locally) section.
+To reproduce the DeepEval comparison locally, export `AI_GATEWAY_API_KEY` and use a temporary directory for the answers and Python environment.
+
+```bash
+eval_dir=$(mktemp -d)
+pnpm eval --report "$eval_dir/cases.json"
+python3 -m venv "$eval_dir/venv"
+"$eval_dir/venv/bin/python" -m pip install -r scripts/deepeval-requirements.txt
+repo_dir=$PWD
+(cd "$eval_dir" && DEEPEVAL_TELEMETRY_OPT_OUT=1 \
+  "$eval_dir/venv/bin/python" "$repo_dir/scripts/score-deepeval.py" cases.json deepeval.md)
+cat "$eval_dir/deepeval.md"
+```
+
+The [GitHub Eval workflow](https://github.com/builtbyrishabh/nexus/actions/workflows/eval.yml) runs both scorers on relevant pull requests and publishes their aggregate scores. The eval needs a populated database and a gateway key. See [Run locally](https://github.com/builtbyrishabh/nexus#run-locally) for setup.

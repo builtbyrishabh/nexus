@@ -1,6 +1,6 @@
 vi.mock("server-only", () => ({}));
 vi.mock("next/server", () => ({ after: (task: () => unknown) => task() }));
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
   const updates: Array<Record<string, unknown>> = [];
@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => {
     query: {
       channelImport: {
         findMany: vi.fn(),
+        findFirst: vi.fn(),
       },
     },
     select: vi.fn(() => itemsQuery),
@@ -33,7 +34,6 @@ const mocks = vi.hoisted(() => {
   return {
     db,
     captureEvent: vi.fn(),
-    discover: vi.fn(),
     itemsQuery,
     start: vi.fn(),
     updates,
@@ -46,16 +46,13 @@ const mocks = vi.hoisted(() => {
 vi.mock("~/server/db", () => ({ db: mocks.db }));
 vi.mock("workflow/api", () => ({ start: mocks.start }));
 vi.mock("~/server/telemetry", () => ({ captureEvent: mocks.captureEvent }));
-vi.mock("~/server/ingest/youtube-loader", () => ({
-  discoverYoutubeChannel: mocks.discover,
-}));
 
 const {
   combineImportHistory,
   launchChannelImport,
   listChannelImports,
-  previewChannelImport,
 } = await import("~/server/imports/channel-import");
+const { IMPORT_RETRY_MESSAGE } = await import("~/server/domain/channel-import");
 
 const historyJobs = (count: number, start = 0) =>
   Array.from({ length: count }, (_, index) => ({
@@ -68,25 +65,8 @@ describe("channel import launch", () => {
     vi.clearAllMocks();
     mocks.updates.length = 0;
     mocks.setRejectRunIdWrite(false);
+    mocks.db.query.channelImport.findFirst.mockResolvedValue({ id: "job-1", userId: "user-1", inputMode: "server" });
     mocks.itemsQuery.from.mockReturnValue(mocks.itemsQuery);
-  });
-
-  it("previews the canonical channel without starting an import", async () => {
-    mocks.discover.mockResolvedValue({
-      channelId: "UC123",
-      creatorHandle: "creator",
-      displayName: "Creator Name",
-      refs: [{ kind: "youtube_video", externalId: "abcdefghijk" }],
-    });
-
-    await expect(previewChannelImport(" @Creator ")).resolves.toEqual({
-      channelId: "UC123",
-      creatorHandle: "creator",
-      displayName: "Creator Name",
-      importLimit: 3,
-    });
-    expect(mocks.discover).toHaveBeenCalledWith("@Creator", 1);
-    expect(mocks.start).not.toHaveBeenCalled();
   });
 
   it("lists recent owned jobs with summaries derived from their items", async () => {
@@ -108,6 +88,7 @@ describe("channel import launch", () => {
     mocks.itemsQuery.where.mockResolvedValue([
       { jobId: "job-1", status: "ingested" },
       { jobId: "job-1", status: "processing" },
+      { jobId: "job-1", status: "queued" },
     ]);
 
     await expect(listChannelImports("user-1")).resolves.toEqual([
@@ -121,8 +102,8 @@ describe("channel import launch", () => {
         startedAt: createdAt,
         finishedAt: null,
         summary: {
-          discovered: 2,
-          queued: 0,
+          discovered: 3,
+          queued: 1,
           processing: 1,
           ingested: 1,
           skipped: 0,
@@ -157,6 +138,7 @@ describe("channel import launch", () => {
     mocks.start.mockResolvedValue({ runId: "run-1" });
     mocks.setRejectRunIdWrite(true);
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    onTestFinished(() => log.mockRestore());
 
     await expect(launchChannelImport("job-1", "user-1")).resolves.toBeUndefined();
 
@@ -165,10 +147,17 @@ describe("channel import launch", () => {
       event: "import_started",
       properties: { import_id: "job-1", run_id: "run-1" },
     });
-    log.mockRestore();
+  });
+
+  it("refuses to launch a browser job as a server batch", async () => {
+    mocks.db.query.channelImport.findFirst.mockResolvedValue({ id: "job-1", inputMode: "browser" });
+    await expect(launchChannelImport("job-1", "user-1")).rejects.toThrow();
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(mocks.updates).toEqual([]);
   });
 
   it("marks the job failed when the workflow was not enqueued", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
     mocks.start.mockRejectedValue(new Error("queue unavailable"));
 
     await expect(launchChannelImport("job-1", "user-1")).rejects.toThrow(
@@ -176,7 +165,7 @@ describe("channel import launch", () => {
     );
 
     expect(mocks.updates).toEqual([
-      expect.objectContaining({ status: "failed", error: "queue unavailable" }),
+      expect.objectContaining({ status: "failed", error: IMPORT_RETRY_MESSAGE }),
     ]);
     expect(mocks.captureEvent).not.toHaveBeenCalled();
   });

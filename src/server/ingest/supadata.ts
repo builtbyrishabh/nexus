@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 
+import { UserFacingError } from "~/server/domain/errors";
 import type { Segment } from "~/server/domain/types";
 import { metaText } from "~/server/ingest/meta-text";
 
@@ -97,7 +98,7 @@ export async function fetchSupadataCaptions(
         startSec: entry.offset / 1000,
         endSec: (entry.offset + entry.duration) / 1000,
       }));
-    if (segments.length === 0) throw new Error(`${videoId}: Supadata caption track returned no text`);
+    if (segments.length === 0) throw new UserFacingError(`${videoId}: Supadata caption track returned no text`);
     return segments;
   } catch (error) {
     if (signal.aborted) throw new Error(`${videoId}: Supadata request timed out`, { cause: error });
