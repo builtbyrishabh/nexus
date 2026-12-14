@@ -263,7 +263,7 @@ export async function startBrowserImport(userId: string, input: z.infer<typeof b
   const job = await db.transaction(async (tx) => {
     const [saved] = await tx.insert(channelImport).values({
       userId, scope: input.scope, inputMode: "browser", status: "processing",
-      creatorHandle: creatorHandleOf(input.creator.handle, input.creator.channelId), startedAt: new Date(),
+      creatorHandle: creatorHandleOf(input.creator.channelUrl, input.creator.channelId), startedAt: new Date(),
     }).returning({ id: channelImport.id });
     if (!saved) throw new Error("Failed to create the browser import");
     await tx.insert(channelImportItem).values(ids.map((externalId, position) => ({ jobId: saved.id, externalId, position })));

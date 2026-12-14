@@ -7,7 +7,8 @@ export const extensionIdSchema = z.string().regex(/^[a-p]{32}$/);
 export const creatorSchema = z.object({
   channelId: z.string().regex(channelId),
   author: z.string().trim().min(1).max(200),
-  handle: z.string().trim().regex(/^@[\p{L}\p{M}\p{N}_.·-]+$/u).optional(),
+  /** YouTube's channel URL; the server derives the creator's @handle from it (`creatorHandleOf`). */
+  channelUrl: z.url().max(500).optional(),
 });
 export const videoInfoSchema = creatorSchema.extend({
   videoId: videoIdSchema,
@@ -15,7 +16,8 @@ export const videoInfoSchema = creatorSchema.extend({
   durationSec: z.number().finite().min(0).max(86_400),
   language: z.string().trim().min(1).max(80).optional(),
 });
-export const captureSchema = videoInfoSchema.extend({
+// A capture's creator comes from the job saved at start, so it carries no channel URL.
+export const captureSchema = videoInfoSchema.omit({ channelUrl: true }).extend({
   segments: z.array(z.object({
     text: z.string().trim().min(1).max(2_000),
     startSec: z.number().finite().min(0).max(86_400),

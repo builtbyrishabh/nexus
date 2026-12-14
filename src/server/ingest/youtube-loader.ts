@@ -5,7 +5,7 @@ import { Innertube, Log } from "youtubei.js";
 import { YoutubeTranscript } from "youtube-transcript";
 
 import { env } from "~/env";
-import { creatorHandleFromUrl, creatorHandleOf, parseYouTubeScope } from "~/lib/youtube-url";
+import { creatorHandleFromUrl, creatorHandleOf, parseYouTubeScope, youTubeOembedUrl } from "~/lib/youtube-url";
 import type {
   ChannelScope,
   Segment,
@@ -68,7 +68,7 @@ type VideoMeta = Pick<Partial<SourceMeta>, "title" | "author" | "creatorHandle">
  * YouTube calls get bot-challenged on Vercel) or from Innertube locally.
  */
 async function fetchMeta(videoId: string, url: string): Promise<VideoMeta> {
-  const oembed = await oembedMeta(url);
+  const oembed = await oembedMeta(videoId);
   if (oembed.title && oembed.author) return oembed;
   const fallback = env.SUPADATA_API_KEY
     ? await fetchSupadataMeta(url, env.SUPADATA_API_KEY)
@@ -80,12 +80,9 @@ async function fetchMeta(videoId: string, url: string): Promise<VideoMeta> {
   };
 }
 
-async function oembedMeta(url: string): Promise<VideoMeta> {
+async function oembedMeta(videoId: string): Promise<VideoMeta> {
   try {
-    const res = await fetch(
-      `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`,
-      { signal: AbortSignal.timeout(10_000) },
-    );
+    const res = await fetch(youTubeOembedUrl(videoId), { signal: AbortSignal.timeout(10_000) });
     if (!res.ok) return {};
     const data = (await res.json()) as { title?: unknown; author_name?: unknown; author_url?: unknown };
     const authorUrl = metaText(data.author_url);

@@ -4,7 +4,7 @@ import { createHook, FatalError, getWorkflowMetadata } from "workflow";
 import { captureEvent } from "~/server/telemetry";
 import type { BrowserCapture } from "~/lib/browser-import";
 import { env } from "~/env";
-import { creatorHandleOf, parseYouTubeScope } from "~/lib/youtube-url";
+import { parseYouTubeScope } from "~/lib/youtube-url";
 import { db } from "~/server/db";
 import {
   channelImport,
@@ -198,10 +198,11 @@ async function processImportVideo(item: ImportWorkItem, browser?: { jobId: strin
     } : youtubeLoader;
     const outcome = reused
       ? { status: "skipped" as const, sourceId: reused.id, title: reused.title, reason: "already-indexed" }
-      : await ingestSource(ref, loader, browser ? {
-          intent: "library-import", creatorHandle: creatorHandleOf(browser.capture.handle, browser.capture.channelId),
-          browserImport: { uploaderId: job.userId },
-        } : { intent: "library-import", creatorHandle: job.creatorHandle ?? undefined });
+      : await ingestSource(ref, loader, {
+          intent: "library-import",
+          creatorHandle: job.creatorHandle ?? undefined,
+          ...(browser && { browserImport: { uploaderId: job.userId } }),
+        });
     await admitLibraryVideos(job.userId, [item.externalId]);
 
     await db.transaction(async (tx) => {

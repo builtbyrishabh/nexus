@@ -25,7 +25,7 @@ Adapted from https://github.com/kepano/defuddle/blob/aabdc3156a69a45a14fce20b9e4
 */
 import { z } from "zod";
 import { captureSchema, creatorSchema, videoInfoSchema, type BrowserCapture, type BrowserDiscovery, type CaptureFailure } from "../src/lib/browser-import";
-import { canonicalYouTubeUrl, parseYouTubeScope, youtubeVideoId } from "../src/lib/youtube-url";
+import { canonicalYouTubeUrl, parseYouTubeScope, youTubeOembedUrl, youtubeVideoId } from "../src/lib/youtube-url";
 
 const trackSchema = z.object({ baseUrl: z.string().url(), languageCode: z.string(), kind: z.string().optional() });
 const rendererSchema = z.object({
@@ -42,6 +42,7 @@ const playerSchema = z.object({
   playabilityStatus: z.object({ status: z.string() }).optional(),
   videoDetails: z.object({ videoId: z.string(), title: z.string(), author: z.string(), channelId: z.string(), lengthSeconds: z.string() }).optional(),
 });
+const oembedSchema = z.object({ author_url: creatorSchema.shape.channelUrl });
 type Tracks = z.infer<typeof rendererSchema>;
 
 /** Defuddle's default audio → original language → manual English precedence, without a language override. */
@@ -172,11 +173,17 @@ async function readPlayer(tabId: number, videoId: string, timeout: number) {
   return player;
 }
 
+/** The IOS player has no @handle, so oEmbed names the channel URL; without it the server keys by channel ID. */
 export async function resolveYouTubeVideo(videoId: string) {
   const budget = operationBudget();
   return withYouTubeTab(async (tabId) => {
-    const player = await readPlayer(tabId, videoId, budget());
-    return videoInfoSchema.parse({ ...player.videoDetails, durationSec: Number(player.videoDetails?.lengthSeconds) });
+    const [player, channelUrl] = await Promise.all([
+      readPlayer(tabId, videoId, budget()),
+      mainFetch(tabId, { url: youTubeOembedUrl(videoId), timeout: budget(), format: "json" })
+        .then((data) => oembedSchema.parse(data).author_url)
+        .catch(() => undefined),
+    ]);
+    return videoInfoSchema.parse({ ...player.videoDetails, durationSec: Number(player.videoDetails?.lengthSeconds), channelUrl });
   });
 }
 
@@ -263,8 +270,7 @@ export async function discoverYouTubeChannel(scope: string, limit: number, skipI
     const data: unknown = JSON.parse(dataText);
     const config = z.object({ INNERTUBE_CONTEXT: z.record(z.string(), z.unknown()) }).parse(JSON.parse(configText));
     const metadata = metadataSchema.parse(renderers(data, "channelMetadataRenderer")[0]);
-    const owner = metadata.ownerUrls?.map((url) => decodeURIComponent(new URL(url).pathname).slice(1)).find((path) => path.startsWith("@"));
-    const creator = creatorSchema.parse({ channelId: metadata.externalId, author: metadata.title, handle: owner });
+    const creator = creatorSchema.parse({ channelId: metadata.externalId, author: metadata.title, channelUrl: metadata.ownerUrls?.[0] });
     const tab = renderers(data, "tabRenderer").map((value) => tabSchema.parse(value)).find((value) => value.selected && value.title === "Videos");
     const gridValue = renderers(tab?.content, "richGridRenderer")[0];
     const grid = gridSchema.safeParse(gridValue);

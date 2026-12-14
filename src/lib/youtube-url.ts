@@ -74,6 +74,11 @@ export function youTubeThumbnail(id: string, size: "hqdefault" | "maxresdefault"
   return `https://i.ytimg.com/vi/${id}/${size}.jpg`;
 }
 
+/** YouTube's oEmbed answer names the video's channel URL (`author_url`) without an API key. */
+export function youTubeOembedUrl(id: string) {
+  return `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`;
+}
+
 export function youTubeEmbedUrl(id: string, startSec?: number) {
   const start = startSec === undefined ? "" : `start=${Math.floor(startSec)}&`;
   return `https://www.youtube-nocookie.com/embed/${id}?${start}autoplay=1`;
@@ -93,7 +98,7 @@ export function canonicalYouTubeUrl(input: string): string | null {
 
 /**
  * Nexus's one creator identity: YouTube's @handle lowercased, else the stable channel ID.
- * `vanity` is a channel URL or a bare @handle (as Chrome reports it).
+ * `vanity` is YouTube's own channel URL (oEmbed `author_url`, a channel's `ownerUrls` or vanity URL).
  */
 export function creatorHandleOf(
   vanity: string | undefined,
