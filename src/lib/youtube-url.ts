@@ -1,6 +1,6 @@
 /** A bare YouTube video ID, as it appears in `watch?v=`. */
 export const youtubeVideoId = /^[A-Za-z0-9_-]{11}$/;
-const channelId = /^UC[A-Za-z0-9_-]{22}$/;
+export const channelId = /^UC[A-Za-z0-9_-]{22}$/;
 const channelHandle = /^@[\p{L}\p{M}\p{N}_.·-]+$/u;
 const channelHosts = new Set(["youtube.com", "www.youtube.com", "m.youtube.com"]);
 const channelPath = /^\/(?:@[^/]+|(?:channel|c|user)\/[^/]+)(?:\/(?:featured|videos|shorts|streams|live|playlists|community|posts|releases|podcasts|about|channels|store))?$/;
@@ -50,9 +50,23 @@ export function parseYouTubeScope(input: string): YouTubeScope | null {
   return id && youtubeVideoId.test(id) ? { kind: "video", id, url } : null;
 }
 
-export function isSecureYouTubeVideoUrl(value: string): boolean {
+/** Only verified HTTPS video links can supply media or outbound destinations. */
+export function youTubeVideoId(value: string): string | null {
   const scope = parseYouTubeScope(value);
-  return scope?.kind === "video" && scope.url?.protocol === "https:";
+  return scope?.kind === "video" && scope.url?.protocol === "https:" ? scope.id : null;
+}
+
+export function isSecureYouTubeVideoUrl(value: string): boolean {
+  return youTubeVideoId(value) !== null;
+}
+
+export function youTubeThumbnail(id: string, size: "hqdefault" | "maxresdefault") {
+  return `https://i.ytimg.com/vi/${id}/${size}.jpg`;
+}
+
+export function youTubeEmbedUrl(id: string, startSec?: number) {
+  const start = startSec === undefined ? "" : `start=${Math.floor(startSec)}&`;
+  return `https://www.youtube-nocookie.com/embed/${id}?${start}autoplay=1`;
 }
 
 /** Keep only the source identity when handing a tab to Nexus or a provider. */

@@ -2,11 +2,9 @@
 
 import { useQueryState } from "nuqs";
 import { type ComponentProps, Suspense, useEffect, useState } from "react";
-import Link from "next/link";
 
 import { ChatConversation, loadCitedAnswer } from "~/app/_components/chat-conversation";
-import { PromptBox } from "~/app/_components/prompt-box";
-import { firstCreatorName } from "~/app/_components/source-view";
+import { ChatLanding } from "~/app/_components/chat-landing";
 import { api } from "~/trpc/react";
 
 const newThreadId = () => crypto.randomUUID();
@@ -26,8 +24,6 @@ function ChatsHarness() {
     threadId: string;
     text: string;
   } | null>(null);
-
-  const sourcesQuery = api.imports.sources.useQuery();
 
   // Fetch the answer renderer alongside the thread's history, not after it.
   useEffect(() => {
@@ -54,57 +50,7 @@ function ChatsHarness() {
     setDraftThreadId(newThreadId());
   }
 
-  if (!activeId) {
-    const firstCreator = firstCreatorName(sourcesQuery.data ?? []);
-    const suggestions = firstCreator
-      ? [
-          `What are ${firstCreator}'s most important ideas?`,
-          `What advice does ${firstCreator} repeat most often?`,
-          `Summarize ${firstCreator}'s approach in practical steps.`,
-        ]
-      : [];
-
-    return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4">
-        <div className="w-full max-w-2xl">
-          <h1 className="mb-2 text-center text-3xl font-semibold text-foreground">
-            Ask the catalog
-          </h1>
-          <p className="mb-8 text-center text-muted-foreground">
-            Grounded, cited answers from a creator&apos;s own videos — every claim
-            deep-links to the second it was said.
-          </p>
-          <PromptBox
-            autoFocus
-            placeholder="Ask a question…"
-            onSubmit={startChat}
-          />
-          {sourcesQuery.data?.length === 0 ? (
-            <div className="mt-5 text-center text-sm text-muted-foreground">
-              Your library is empty.{" "}
-              <Link href="/sources" className="font-medium text-primary hover:underline">
-                Add your first source
-              </Link>{" "}
-              to get grounded answers.
-            </div>
-          ) : suggestions.length > 0 ? (
-            <div className="mt-5 flex flex-wrap justify-center gap-2">
-              {suggestions.map((suggestion) => (
-                <button
-                  key={suggestion}
-                  type="button"
-                  onClick={() => startChat(suggestion)}
-                  className="rounded-full border bg-card px-3 py-1.5 text-sm text-muted-foreground transition hover:border-primary/30 hover:text-foreground"
-                >
-                  {suggestion}
-                </button>
-              ))}
-            </div>
-          ) : null}
-        </div>
-      </div>
-    );
-  }
+  if (!activeId) return <ChatLanding onStart={startChat} />;
 
   const seedForActive =
     committedSeed?.threadId === activeId ? committedSeed.text : null;

@@ -32,7 +32,7 @@ export const catalogEvidenceSchema = z.object({
   text: z.string(),
   /** Exact source text for user-visible quoting. */
   rawText: z.string(),
-  /** Generated retrieval context, displayed separately and never presented as a quote. */
+  /** Generated retrieval context for the model, never shown as a quote. */
   context: z.string().optional(),
   title: z.string(),
   author: z.string().nullable(),

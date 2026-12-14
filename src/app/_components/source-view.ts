@@ -1,3 +1,4 @@
+import { channelId } from "~/lib/youtube-url";
 import type { RouterOutputs } from "~/trpc/react";
 
 export type ImportOverview =
@@ -9,19 +10,40 @@ const activeImportStatuses = [
   "processing",
 ] as const;
 
-type SourceIdentity = {
-  author: string | null;
+/**
+ * Stable per-creator grouping key: prefer the handle, fall back to author.
+ * Namespaced with a reserved prefix so free-text values can never collide with
+ * control sentinels like "all".
+ */
+export function creatorKey(source: {
   creatorHandle: string | null;
-};
+  author: string | null;
+}) {
+  if (source.creatorHandle !== null) return `creator:${source.creatorHandle}`;
+  if (source.author !== null) return `creator:${source.author}`;
+  return "unknown";
+}
 
-/** Find the first source that can name a creator in chat suggestions. */
-export function firstCreatorName(
-  sources: readonly SourceIdentity[],
-): string | undefined {
+/** Select the same creator group as the library tabs, newest publication first. */
+export function libraryCreator(sources: RouterOutputs["imports"]["sources"]) {
   for (const source of sources) {
-    const name = source.author?.trim() || source.creatorHandle?.trim();
-    if (name) return name;
+    const slug = source.creatorHandle?.trim().replace(/^@/, "");
+    const handle = slug && !channelId.test(slug) ? `@${slug}` : null;
+    const name = source.author?.trim() || handle;
+    if (!name) continue;
+
+    const key = creatorKey(source);
+    const videos = sources
+      .filter((video) => creatorKey(video) === key)
+      .sort((a, b) => (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0));
+    return {
+      name,
+      handle,
+      portrait: source.isPublic ? "/creators/alexhormozi.jpg" : null,
+      videos,
+    };
   }
+  return null;
 }
 
 /** Library imports skip only videos Nexus already indexed, so name skips for the reuse. */

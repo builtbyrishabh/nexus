@@ -34,6 +34,7 @@ import { Input } from "~/components/ui/input";
 import { Progress } from "~/components/ui/progress";
 import {
   ALREADY_INDEXED_LABEL,
+  creatorKey,
   importStatusLabel,
   isActiveImport,
 } from "~/app/_components/source-view";
@@ -622,20 +623,6 @@ function ChromeImport({
       </div>
     </div>
   );
-}
-
-/**
- * Stable per-creator grouping key: prefer the handle, fall back to author.
- * Namespaced with a reserved prefix so free-text values can never collide with
- * control sentinels like "all".
- */
-function creatorKey(source: {
-  creatorHandle: string | null;
-  author: string | null;
-}) {
-  if (source.creatorHandle !== null) return `creator:${source.creatorHandle}`;
-  if (source.author !== null) return `creator:${source.author}`;
-  return "unknown";
 }
 
 function CreatorTab({
