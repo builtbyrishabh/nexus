@@ -172,6 +172,12 @@ export function ChatLanding({ onStart }: { onStart: (text: string) => void }) {
         <VideoPreview videos={videos} />
       </div>
       <CreatorDisclaimer name={name} />
+      <Link
+        href="/benchmarks"
+        className="mb-2 self-center rounded-sm text-xs text-muted-foreground hover:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        Benchmarks
+      </Link>
     </div>
   );
 }

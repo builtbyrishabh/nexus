@@ -1,8 +1,13 @@
 import "./_env";
 
+import { writeFile } from "node:fs/promises";
+import { parseArgs } from "node:util";
+
 import { env } from "~/env";
+import { GOLDEN_SET } from "~/server/evals/golden";
 import { runEvalSuite, runRetrievalSuite } from "~/server/evals/run";
 import type { RankScores } from "~/server/evals/retrieval";
+import { questionWithHistory } from "~/server/evals/score";
 import {
   AXES,
   type CaseCost,
@@ -94,13 +99,42 @@ function printCases(results: CaseResult[], verbose: boolean): void {
   }
 }
 
+/** Export the same answers and passages for a second scorer without regenerating them. */
+async function writeReport(path: string, results: CaseResult[]) {
+  const byId = new Map(results.map((result) => [result.id, result]));
+  const cases = GOLDEN_SET.filter((item) => !item.expectRefusal).map((item) => {
+    const result = byId.get(item.id);
+    if (result?.answer === undefined || !result.citations || !item.note) {
+      throw new Error(`Incomplete eval report case: ${item.id}`);
+    }
+    return {
+      id: item.id,
+      question: questionWithHistory(item),
+      answer: result.answer,
+      reference: item.note,
+      passages: result.citations.map((citation) => citation.text),
+    };
+  });
+
+  await writeFile(path, JSON.stringify({ judgeModel: env.EVAL_MODEL, cases }), {
+    mode: 0o600,
+  });
+}
+
 async function main() {
   if (!env.EVAL_USER_ID) {
     throw new Error("EVAL_USER_ID is not set");
   }
-  const args = process.argv.slice(2);
+  const { values } = parseArgs({
+    options: {
+      verbose: { type: "boolean" },
+      retrieval: { type: "boolean" },
+      report: { type: "string" },
+    },
+  });
 
-  if (args.includes("--retrieval")) {
+  if (values.retrieval) {
+    if (values.report) throw new Error("--report requires a full eval");
     console.log("Running retrieval-only golden set (no agent, no judge)…");
     const { results, summary } = await runRetrievalSuite({ userId: env.EVAL_USER_ID });
     for (const result of results) console.log(caseLine(result));
@@ -111,7 +145,8 @@ async function main() {
 
   console.log("Running golden set…");
   const { results, summary } = await runEvalSuite({ userId: env.EVAL_USER_ID });
-  printCases(results, args.includes("--verbose"));
+  if (values.report) await writeReport(values.report, results);
+  printCases(results, values.verbose ?? false);
   printSummary(summary);
   process.exit(summary.passed ? 0 : 1);
 }

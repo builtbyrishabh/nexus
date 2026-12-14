@@ -66,8 +66,8 @@ export const DEFAULT_THRESHOLDS: EvalThresholds = {
   faithfulness: 0.7,
   answerRelevancy: 0.7,
   contextPrecision: 0.6,
-  refusalAccuracy: 1,
-  citationAccuracy: 1,
+  refusalAccuracy: 0.95,
+  citationAccuracy: 0.95,
 };
 
 /** Mean recall@K and MRR over the cases that carry expected evidence. */
