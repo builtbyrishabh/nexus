@@ -316,7 +316,7 @@ const SourceSheet = memo(function SourceSheet({ moment }: { moment: Moment }) {
       <SheetContent
         side="bottom"
         aria-describedby={undefined}
-        className="max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] motion-reduce:animate-none"
+        className="max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           actions.close();

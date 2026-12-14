@@ -107,7 +107,7 @@ pnpm ingest --channel @creator
 ```
 
 CLI ingestion does not attach sources to a Clerk user, so those sources do not appear in a user's
-library unless ownership is assigned separately. Use the Sources page for the normal product flow.
+library unless ownership is assigned separately. Use the Library page (`/sources`) for the normal product flow.
 
 AssemblyAI transcription is an opt-in fallback for videos without captions. Set
 `TRANSCRIBE_FALLBACK=true` only when you intend to use it.

@@ -1,5 +1,5 @@
+import { Show } from "@clerk/nextjs";
 import { ArrowRight, ArrowUpRight, Play } from "lucide-react";
-import dynamic from "next/dynamic";
 import Link from "next/link";
 import { preconnect } from "react-dom";
 
@@ -13,10 +13,8 @@ import { PromptBox } from "~/app/_components/prompt-box";
 import { videoCount } from "~/app/_components/source-view";
 import { VideoThumbnail } from "~/app/_components/video-thumbnail";
 import { Skeleton } from "~/components/ui/skeleton";
+import { GUEST_DAILY_CHAT_LIMIT } from "~/lib/chat-limits";
 import { youTubeVideoId } from "~/lib/youtube-url";
-
-// The guest notice can load independently of the composer and video preview.
-const GuestLimit = dynamic(() => import("~/app/_components/guest-limit"));
 
 function VideoPreview({ videos }: Pick<LibraryCreator, "videos">) {
   const [hero, ...more] = videos.slice(0, 5);
@@ -78,6 +76,7 @@ function VideoPreview({ videos }: Pick<LibraryCreator, "videos">) {
 }
 
 function focusOnDesktop(input: HTMLTextAreaElement | null) {
+  if (document.activeElement !== document.body) return;
   if (input && window.matchMedia("(min-width: 48rem) and (pointer: fine)").matches) {
     input.focus({ preventScroll: true });
   }
@@ -172,7 +171,11 @@ export function ChatLanding({ onStart }: { onStart: (text: string) => void }) {
               </button>
             ))}
           </div>
-          <GuestLimit />
+          <Show when="signed-out">
+            <p className="mt-3.5 px-1.5 text-[0.8125rem] font-medium text-muted-foreground">
+              Up to {GUEST_DAILY_CHAT_LIMIT} questions per browser each day.
+            </p>
+          </Show>
         </div>
         <VideoPreview videos={videos} />
       </div>
