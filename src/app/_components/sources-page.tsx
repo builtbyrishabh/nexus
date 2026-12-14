@@ -43,6 +43,7 @@ import {
 } from "~/app/_components/source-view";
 import {
   canonicalYouTubeUrl,
+  channelId,
   isSecureYouTubeVideoUrl,
   parseYouTubeScope,
   youTubeScopeSchema,
@@ -74,7 +75,8 @@ export function SourcesPage() {
   const [{ import: linkedInput, job: selectedJobId, ext: linkedExtension }, setImportQuery] =
     useQueryStates(importQuery);
   const [extensionId, setExtensionId] = useState<string | null>(null);
-  const [importCount, setImportCount] = useState<number | null>(null);
+  // The count field's raw text; null shows the maximum. The form validates it natively on submit.
+  const [importCount, setImportCount] = useState<string | null>(null);
   useEffect(() => {
     const saved = extensionIdSchema.safeParse(linkedExtension ?? localStorage.getItem("nexus-extension-id"));
     if (saved.success) { setExtensionId(saved.data); localStorage.setItem("nexus-extension-id", saved.data); }
@@ -244,7 +246,7 @@ export function SourcesPage() {
               maximum={maximumBrowserCount}
               count={importCount}
               onCount={setImportCount}
-              onImport={() => void browser.start(handoff, handoffTarget?.kind === "video" ? 1 : Math.min(importCount ?? maximumBrowserCount, maximumBrowserCount))}
+              onImport={() => void browser.start(handoff, handoffTarget?.kind === "video" ? 1 : Number(importCount ?? maximumBrowserCount))}
               onUseAnotherSource={discardHandoff}
             />
           )}
@@ -475,7 +477,7 @@ export function SourcesPage() {
                     >
                       <div className="flex items-center justify-between gap-3">
                         <p className="truncate text-sm font-medium">
-                          {job.creatorHandle ? `@${job.creatorHandle}` : job.scope}
+                          {job.creatorHandle && !channelId.test(job.creatorHandle) ? `@${job.creatorHandle}` : job.scope}
                         </p>
                         <span className="flex items-center gap-1 text-xs text-muted-foreground">
                           {active ? (
@@ -616,8 +618,8 @@ function ChromeImport({
   disabled: boolean;
   discovery: import("~/lib/browser-import").BrowserDiscovery | null;
   maximum: number;
-  count: number | null;
-  onCount: (count: number) => void;
+  count: string | null;
+  onCount: (count: string) => void;
   onImport: () => void;
   onUseAnotherSource: () => void;
 }) {
@@ -648,17 +650,21 @@ function ChromeImport({
           <p className="text-sm text-muted-foreground">Sign in, then confirm the import here.</p>
         </Show>
       </div>
-      <div className="flex shrink-0 flex-col gap-2">
+      {/* Submitting validates the count natively: a whole number from 1 to the maximum. */}
+      <form
+        className="flex shrink-0 flex-col gap-2"
+        onSubmit={(event) => { event.preventDefault(); onImport(); }}
+      >
         {!isVideo && discovery && <>
-          <p className="text-sm text-muted-foreground">Found {countLabel(discovery.videoIds.length, "new video")} · skipped {discovery.skipped} already in your library</p>
+          <p role="status" className="text-sm text-muted-foreground">Found {countLabel(discovery.videoIds.length, "new video")} · skipped {discovery.skipped} already in your library</p>
           {maximum > 0 ? <label className="space-y-1 text-sm">Videos to import
-            <Input type="number" min={1} max={maximum} step={1} value={count ?? maximum}
-              onChange={(event) => onCount(Math.max(1, Math.min(maximum, Number(event.currentTarget.value) || 1)))} />
+            <Input type="number" inputMode="numeric" required min={1} max={maximum} step={1} value={count ?? maximum}
+              onChange={(event) => onCount(event.currentTarget.value)} />
           </label> : discovery.exhausted && <p className="text-sm text-muted-foreground">You already have every video from this channel.</p>}
         </>}
 
         <Show when="signed-in">
-          <Button type="button" className="h-10" onClick={onImport} disabled={pending || disabled}>
+          <Button type="submit" className="h-10" disabled={pending || disabled}>
             {pending && <Loader2 className="motion-safe:animate-spin" aria-hidden />}
             {pending ? discovery ? "Starting import…" : isVideo ? "Checking video…" : "Finding new videos…" : isVideo ? "Import video" : "Import latest videos"}
           </Button>
@@ -675,7 +681,7 @@ function ChromeImport({
         >
           Use another source
         </Button>
-      </div>
+      </form>
     </div>
   );
 }
