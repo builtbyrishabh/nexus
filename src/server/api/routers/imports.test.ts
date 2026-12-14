@@ -1,4 +1,6 @@
 import { TRPCError } from "@trpc/server";
+import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
+import SuperJSON from "superjson";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { db } from "~/server/db";
@@ -37,6 +39,7 @@ vi.mock("~/server/domain/source-library", () => ({
 vi.mock("~/server/usage-quota", () => ({ consumeDailyQuota: quota.consume }));
 
 import { importsRouter } from "~/server/api/routers/imports";
+import { UNEXPECTED_ERROR_MESSAGE } from "~/server/api/trpc";
 const jobId = "00000000-0000-4000-8000-000000000032";
 const retryableJob = {
   id: jobId,
@@ -245,5 +248,31 @@ describe("imports router ownership boundary", () => {
     });
     expect(quota.consume).not.toHaveBeenCalled();
     expect(service.start).not.toHaveBeenCalled();
+  });
+
+  const dbFailure = new Error('Failed query: update "import_item" set "status" = $1 where "id" = $2\nparams: failed,item-1');
+  it.each([
+    { thrown: dbFailure, status: 500, message: UNEXPECTED_ERROR_MESSAGE },
+    { thrown: new ImportRefusedError("CONFLICT", "This video is not queued"), status: 409, message: "This video is not queued" },
+  ])("sends $status with the message a user may see over HTTP", async ({ thrown, status, message }) => {
+    service.failure.mockRejectedValue(thrown);
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const response = await fetchRequestHandler({
+      endpoint: "/api/trpc",
+      router: importsRouter,
+      createContext: () => ({ db, viewer: viewer("user-a"), headers: new Headers() }),
+      req: new Request("http://localhost/api/trpc/captureFailed", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(SuperJSON.serialize({ jobId, itemId: "00000000-0000-4000-8000-000000000033", error: "blocked" })),
+      }),
+    });
+
+    // tRPC adds the stack (and so the original message) only outside production.
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject({ error: { json: { message } } });
+    // Only the unexpected failure is logged, with its original error.
+    expect(log.mock.calls).toEqual(status === 500 ? [[expect.any(String), dbFailure]] : []);
+    log.mockRestore();
   });
 });
