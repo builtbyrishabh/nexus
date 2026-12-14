@@ -4,7 +4,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { prerenderToNodeStream } from "react-dom/static";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { ChatConversation } from "~/app/_components/chat-conversation";
+import {
+  ChatConversation,
+  waitingLabel,
+} from "~/app/_components/chat-conversation";
 import { TooltipProvider } from "~/components/ui/tooltip";
 
 vi.mock("~/trpc/react", () => ({ api: { useUtils: () => ({}) } }));
@@ -82,8 +85,38 @@ it("shows one Thinking indicator below an unanswered saved question", async () =
   }]);
 
   expect(errors).toEqual([]);
-  expect(html).toMatch(/Unanswered question.*role="status"[^>]*>Thinking…/);
+  expect(html).toMatch(/Unanswered question.*role="status".*Thinking…/);
   expect(html.match(/Thinking…/g)).toHaveLength(1);
+});
+
+it("keeps a waiting label up until the reply's first words arrive", () => {
+  const question: UIMessage = {
+    id: "question",
+    role: "user",
+    parts: [{ type: "text", text: "How should I price?" }],
+  };
+  const reply = (...parts: UIMessage["parts"]): UIMessage[] => [
+    question,
+    { id: "reply", role: "assistant", parts },
+  ];
+  const search = {
+    type: "tool-searchCreatorCatalog",
+    toolCallId: "search",
+    input: { query: "pricing" },
+  } as const;
+  const label = (messages: UIMessage[], status: "submitted" | "streaming") =>
+    waitingLabel(messages, status, undefined);
+
+  expect(label([question], "submitted")).toBe("Thinking…");
+  // The stream opens with an empty assistant message, then the search runs before any text.
+  expect(label(reply(), "submitted")).toBe("Thinking…");
+  expect(label(reply({ ...search, state: "input-available" }), "streaming")).toBe(
+    "Searching sources…",
+  );
+  expect(
+    label(reply({ ...search, state: "output-available", output: { evidence: [] } }), "streaming"),
+  ).toBe("Thinking…");
+  expect(label(reply({ type: "text", text: "Charge more." }), "streaming")).toBeNull();
 });
 
 const plainAnswer: UIMessage[] = [
