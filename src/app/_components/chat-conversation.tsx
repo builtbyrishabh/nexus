@@ -85,7 +85,8 @@ export function waitingLabel(
     return pending ? "Thinking…" : null;
   }
   const replying = status === "submitted" || status === "streaming";
-  if (last?.role !== "assistant" || !replying || textOf(last)) return null;
+  // Models can stream leading whitespace ("\n\n") before the first word.
+  if (last?.role !== "assistant" || !replying || textOf(last).trim()) return null;
   // The agent's only tool is the source search; name it while it runs.
   const searching = last.parts.some(
     (part) =>
@@ -197,7 +198,7 @@ export function ChatConversation({
           {messages.map((message) => {
             const answer = textOf(message);
             // A reply without words yet shows as the waiting label below instead.
-            if (message.role === "assistant" && !answer) return null;
+            if (message.role === "assistant" && !answer.trim()) return null;
             const isCurrentAssistant =
               message.role === "assistant" &&
               message.id === lastMessage?.id;

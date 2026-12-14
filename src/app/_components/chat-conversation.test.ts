@@ -116,6 +116,7 @@ it("keeps a waiting label up until the reply's first words arrive", () => {
   expect(
     label(reply({ ...search, state: "output-available", output: { evidence: [] } }), "streaming"),
   ).toBe("Thinking…");
+  expect(label(reply({ type: "text", text: "\n\n" }), "streaming")).toBe("Thinking…");
   expect(label(reply({ type: "text", text: "Charge more." }), "streaming")).toBeNull();
 });
 
