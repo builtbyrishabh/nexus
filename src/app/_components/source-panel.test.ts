@@ -214,7 +214,7 @@ it("returns to the top on selection and keeps the original opener for close", as
   expect(document.activeElement).toBe(opener);
 });
 
-it.each(["partial", "earlier"])("retry only discards playback for the replaced answer (%s)", async (which) => {
+it.each(["partial", "earlier", "none"])("retry only discards playback for the replaced answer (%s)", async (which) => {
   const output = { evidence: [citation] };
   const stream = simulateReadableStream<UIMessageChunk>({
     chunkDelayInMs: null,
@@ -257,14 +257,16 @@ it.each(["partial", "earlier"])("retry only discards playback for the replaced a
     expect(chips).toHaveLength(2);
     return chips;
   });
-  await act(async () => chips[which === "partial" ? 1 : 0]!.click());
-  await act(async () => button("Play here").click());
+  if (which !== "none") {
+    await act(async () => chips[which === "partial" ? 1 : 0]!.click());
+    await act(async () => button("Play here").click());
+  }
   const player = container.querySelector("iframe");
-  expect(player).not.toBeNull();
+  expect(player !== null).toBe(which !== "none");
   await act(async () => button("Retry response").click());
   expect(post).toHaveBeenCalledTimes(2);
   expect(container.textContent).toContain("Thinking…");
   expect(container.textContent).not.toContain("Partial");
-  expect(container.querySelector("iframe")).toBe(which === "partial" ? null : player);
+  expect(container.querySelector("iframe")).toBe(which === "earlier" ? player : null);
   expect(container.querySelector("aside") !== null).toBe(which === "earlier");
 });
