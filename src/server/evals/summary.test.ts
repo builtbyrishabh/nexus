@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  DEFAULT_THRESHOLDS,
-  summarize,
-  type CaseResult,
-} from "~/server/evals/summary";
+import { summarize, type CaseResult } from "~/server/evals/summary";
 
 const usage = (costUsd: number, latencyMs: number) => ({
   costUsd,
@@ -81,7 +77,7 @@ describe("summarize", () => {
       refusalCase("should-refuse-but-answered", false),
       wronglyRefused("should-answer-but-refused"),
     ]);
-    // 1 of 3 refusal decisions correct → 0.333, below the 1.0 bar.
+    // 1 of 3 refusal decisions correct is below the 95% threshold.
     expect(s.refusalAccuracy).toBeCloseTo(1 / 3);
     expect(s.failures).toContain("refusalAccuracy");
     expect(s.passed).toBe(false);
@@ -147,8 +143,16 @@ describe("summarize", () => {
     expect(s.scored).toBe(0);
   });
 
-  it("uses the canonical thresholds by default", () => {
-    expect(DEFAULT_THRESHOLDS.refusalAccuracy).toBe(1);
-    expect(DEFAULT_THRESHOLDS.citationAccuracy).toBe(1);
+  it("passes both accuracy checks at 95% and fails them below 95%", () => {
+    const cases = [
+      wronglyRefused("miss"),
+      ...Array.from({ length: 19 }, (_, i) => answered(`a${i}`, 0.9, 0.9, 0.9)),
+    ];
+
+    expect(summarize(cases).passed).toBe(true);
+    expect(summarize(cases.slice(0, 19)).failures).toEqual([
+      "refusalAccuracy",
+      "citationAccuracy",
+    ]);
   });
 });

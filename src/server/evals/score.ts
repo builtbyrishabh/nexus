@@ -19,7 +19,7 @@ type JudgeInput = Pick<GoldenCase, "query" | "history"> & {
   contextTexts: string[];
 };
 
-function questionWithHistory({ query, history }: JudgeInput): string {
+export function questionWithHistory({ query, history }: Pick<JudgeInput, "query" | "history">): string {
   return history?.length
     ? `Prior conversation:\n${JSON.stringify(history)}\n\nCurrent question:\n${query}`
     : query;
