@@ -158,8 +158,8 @@ This schema change needs Postgres 15+ and `pnpm db:push` on **each database befo
 deploy the new code**: it adds `uploader_id` and browser `input_mode`, and replaces the old
 source identity pair with the single `(kind, external_id, uploader_id) NULLS NOT DISTINCT`
 constraint. When it asks whether to truncate `Nexus_source`, answer **No**: existing rows are
-already unique. A later `db:push` may propose dropping and re-adding that same constraint;
-abort it, nothing changed. The new code cannot read the old schema; old deployments can still
+already unique. Every later `db:push` drops and re-creates that same constraint (drizzle-kit
+cannot read `NULLS NOT DISTINCT` back); that is expected and safe. The new code cannot read the old schema; old deployments can still
 serve chat but cannot import until they are replaced.
 
 ## Quality checks
