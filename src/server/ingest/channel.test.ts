@@ -87,6 +87,25 @@ describe("ingestChannel — per-video isolation, discovery order", () => {
     }
   });
 
+  it("starts no other serial import when the first hits its subscription limit", async () => {
+    const quotaError = new Error("Subscription limit");
+    const ingest = vi.fn(async (r: SourceRef) => {
+      if (r.externalId === "1") {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        throw quotaError;
+      }
+      return ingestedResult(r);
+    });
+
+    await expect(ingestChannel("@x", {
+      loader: loaderOf(["1", "2", "3"]),
+      ingest,
+      serial: true,
+      shouldStop: (error) => error === quotaError,
+    })).rejects.toBe(quotaError);
+    expect(ingest).toHaveBeenCalledTimes(1);
+  });
+
   it("passes --limit through to discovery", async () => {
     const outcomes = await ingestChannel("@x", {
       limit: 2,

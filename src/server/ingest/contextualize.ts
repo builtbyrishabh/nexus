@@ -1,5 +1,5 @@
 import { generateText } from "ai";
-import pMap from "p-map";
+import pMap, { pMapSkip } from "p-map";
 
 import { env } from "~/env";
 import { gatewayModel } from "~/server/gateway-model";
@@ -36,26 +36,44 @@ ${chunkText}
 Give a short, succinct context (1-2 sentences) that situates this chunk within the overall document, to improve search retrieval of the chunk. Name the specific topic, person, or idea the chunk's pronouns and references point to; use the title when it names what the transcript only implies. Answer ONLY with the context, nothing else.`;
 }
 
-async function contextualizeOne(
-  doc: ContextDocument,
-  chunkText: string,
-): Promise<string> {
-  const { text } = await generateText({
-    model: gatewayModel(env.CONTEXT_MODEL),
-    prompt: contextPrompt(doc, chunkText),
-  });
-  return text.trim();
-}
+/** Answers one `contextPrompt` with its blurb. Production uses the Gateway; operators can swap
+ * in a local subscription CLI for bulk imports (`scripts/ingest-context.ts`). */
+export type ContextGenerator = {
+  generate: (prompt: string) => Promise<string>;
+  concurrency: number;
+};
+
+const gatewayGenerator: ContextGenerator = {
+  generate: async (prompt) =>
+    (await generateText({ model: gatewayModel(env.CONTEXT_MODEL), prompt })).text,
+  concurrency: CONCURRENCY,
+};
 
 /**
  * Generate one context blurb per chunk, all situated against the same full transcript. Returns
  * a blurb per input chunk, in order — the pipeline prepends each to its chunk before embedding.
+ * On the first failure no new chunk starts; the calls already in flight settle before that
+ * error is rethrown, so a caller that exits on it (quota) leaves no generator work running.
  */
-export function contextualizeChunks(
+export async function contextualizeChunks(
   doc: ContextDocument,
   chunkTexts: string[],
+  { generate, concurrency }: ContextGenerator = gatewayGenerator,
 ): Promise<string[]> {
-  return pMap(chunkTexts, (text) => contextualizeOne(doc, text), {
-    concurrency: CONCURRENCY,
-  });
+  let failure: { error: unknown } | undefined;
+  const blurbs = await pMap(
+    chunkTexts,
+    async (text) => {
+      if (failure) return pMapSkip;
+      try {
+        return (await generate(contextPrompt(doc, text))).trim();
+      } catch (error) {
+        failure ??= { error };
+        return pMapSkip;
+      }
+    },
+    { concurrency },
+  );
+  if (failure) throw failure.error;
+  return blurbs;
 }

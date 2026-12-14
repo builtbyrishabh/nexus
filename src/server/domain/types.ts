@@ -28,6 +28,8 @@ export type SourceRef = {
   externalId: string;
 };
 
+export type SourceFailure = { status: "failed"; ref: SourceRef; error: unknown };
+
 /**
  * Anything that names a channel: handle, UC id, channel URL, or a video (id/URL) that resolves
  * to its owner. Opaque to the pipeline; the loader interprets it.
@@ -60,8 +62,8 @@ export type Transcript = SourceProvenance & {
  * decides to write or when a skipped row has placeholder metadata to repair.
  */
 export interface SourceLoader {
-  /** Every upload the scope belongs to, newest first, streamed page by page. */
-  discover(scope: ChannelScope, opts?: { limit?: number }): AsyncIterable<SourceRef>;
+  /** Uploads and per-source lookup failures, newest first, streamed page by page. */
+  discover(scope: ChannelScope, opts?: { limit?: number; since?: string }): AsyncIterable<SourceRef | SourceFailure>;
   loadTranscript(ref: SourceRef): Promise<Transcript>;
   loadMeta(ref: SourceRef): Promise<SourceMeta>;
 }

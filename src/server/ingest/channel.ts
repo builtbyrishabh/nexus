@@ -11,24 +11,41 @@ type Ingest = (ref: SourceRef, loader: SourceLoader) => Promise<IngestResult>;
 
 /**
  * Fan `discover()` out over `ingestSource()` with per-video isolation: one video's failure
- * is recorded, never fatal to the run. Outcomes come back in discovery order regardless of
- * completion order. No retries — the gates make re-running the retry.
+ * is recorded unless the caller needs to stop.
+ * Outcomes come back in discovery order. The gates make re-running the retry.
  */
 export async function ingestChannel(
   scope: ChannelScope,
-  opts: { limit?: number; loader: SourceLoader; ingest: Ingest },
+  opts: {
+    limit?: number;
+    since?: string;
+    loader: SourceLoader;
+    ingest: Ingest;
+    serial?: boolean;
+    onResult?: (outcome: IngestResult) => void;
+    shouldStop?: (error: unknown) => boolean;
+  },
 ): Promise<IngestResult[]> {
-  const { limit, loader, ingest } = opts;
+  const { limit, since, loader, ingest, serial, onResult, shouldStop } = opts;
   return pMap(
-    loader.discover(scope, { limit }),
-    async (ref): Promise<IngestResult> => {
-      try {
-        return await ingest(ref, loader);
-      } catch (error) {
-        return { status: "failed", ref, error };
+    loader.discover(scope, { limit, since }),
+    async (item): Promise<IngestResult> => {
+      let outcome: IngestResult;
+      if ("status" in item) {
+        outcome = item;
+      } else {
+        try {
+          outcome = await ingest(item, loader);
+        } catch (error) {
+          outcome = { status: "failed", ref: item, error };
+        }
       }
+      onResult?.(outcome);
+      if (outcome.status === "failed" && shouldStop?.(outcome.error)) throw outcome.error;
+      return outcome;
     },
-    { concurrency: env.SUPADATA_API_KEY ? 1 : IN_FLIGHT },
+    // Local CLI runners stop on quota errors. Dated discovery and captions share YouTube's IP budget.
+    { concurrency: serial || since || env.SUPADATA_API_KEY ? 1 : IN_FLIGHT },
   );
 }
 

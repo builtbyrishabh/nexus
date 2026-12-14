@@ -4,12 +4,112 @@ import {
 } from "youtube-transcript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { SourceRef } from "~/server/domain/types";
+import { ingestChannel, summarize } from "~/server/ingest/channel";
 import {
   creatorHandleOf,
   toSeconds,
   toVideoId,
+  uploadsSince,
   youtubeLoader,
 } from "~/server/ingest/youtube-loader";
+
+it("keeps regular uploads on the cutoff and stops discovery at the first older upload", async () => {
+  const dates = {
+    newest: "2025-06-12",
+    boundary: "2025-06-10",
+    older: "2025-06-09",
+  };
+  const nextPage = vi.fn();
+  async function* refs(): AsyncGenerator<SourceRef> {
+    for (const externalId of ["newest", "broadcast", "boundary", "older"]) {
+      yield { kind: "youtube_video", externalId };
+    }
+    nextPage();
+  }
+  const results = [];
+  for await (const upload of uploadsSince(refs(), {
+    since: "2025-06-10",
+    async loadUpload(ref) {
+      const publishedOn = Object.entries(dates).find(([id]) => id === ref.externalId)?.[1];
+      if (publishedOn) {
+        return { ...ref, publication: { title: ref.externalId, publishedOn, durationSec: 300 } };
+      }
+    },
+  })) results.push(upload);
+
+  expect(results).toMatchObject([{ externalId: "newest" }, { externalId: "boundary" }]);
+  expect(nextPage).not.toHaveBeenCalled();
+});
+
+it("skips dated uploads longer than four hours without counting them toward the limit", async () => {
+  const durations = { compilation: 4 * 60 * 60 + 1, fourHours: 4 * 60 * 60, later: 300 };
+  async function* refs(): AsyncGenerator<SourceRef> {
+    for (const externalId of Object.keys(durations)) yield { kind: "youtube_video", externalId };
+  }
+  const results = [];
+  for await (const upload of uploadsSince(refs(), {
+    since: "2025-06-10",
+    limit: 1,
+    loadUpload: async (ref) => ({
+      ...ref,
+      publication: {
+        title: ref.externalId,
+        publishedOn: "2025-06-12",
+        durationSec: durations[ref.externalId as keyof typeof durations],
+      },
+    }),
+  })) results.push(upload);
+
+  expect(results).toMatchObject([{ externalId: "fourHours" }]);
+});
+
+it("records a dated metadata failure by video ID and continues until the upload limit", async () => {
+  const error = new Error("Video unavailable");
+  async function* refs(): AsyncGenerator<SourceRef> {
+    for (const externalId of ["newest", "unavailable", "boundary", "older"]) {
+      yield { kind: "youtube_video", externalId };
+    }
+  }
+  const outcomes = await ingestChannel("@x", {
+    since: "2025-06-10",
+    loader: {
+      ...youtubeLoader,
+      discover: () => uploadsSince(refs(), {
+        since: "2025-06-10",
+        limit: 2,
+        async loadUpload(ref) {
+          if (ref.externalId === "unavailable") throw error;
+          return { ...ref, publication: { title: ref.externalId, publishedOn: "2025-06-10", durationSec: 300 } };
+        },
+      }),
+    },
+    ingest: async (ref) => ({ status: "ingested", ref, sourceId: ref.externalId, title: ref.externalId, chunks: 1 }),
+  });
+
+  expect(outcomes).toMatchObject([
+    { status: "ingested", ref: { externalId: "newest" } },
+    { status: "failed", ref: { externalId: "unavailable" }, error },
+    { status: "ingested", ref: { externalId: "boundary" } },
+  ]);
+  expect(summarize(outcomes)).toMatchObject({ ingested: 2, failed: 1, ok: false });
+});
+
+it.each(["player throttle", "pagination error"])("ends dated discovery on a %s", async (failure) => {
+  const error = new Error(failure === "player throttle" ? "YouTube HTTP 429" : "Could not load the next page");
+  async function* refs(): AsyncGenerator<SourceRef> {
+    yield { kind: "youtube_video", externalId: "newest" };
+    throw error;
+  }
+  const uploads = uploadsSince(refs(), {
+    since: "2025-06-10",
+    async loadUpload() {
+      if (failure === "player throttle") throw error;
+      return undefined;
+    },
+  });
+  await expect(uploads.next()).rejects.toBe(error);
+});
 
 describe("toVideoId — one identity for URL or ID", () => {
   it("passes a bare 11-char video ID through", () => {
@@ -109,7 +209,7 @@ const mocks = vi.hoisted(() => ({
   getBasicInfo: vi.fn(),
   download: vi.fn(),
   transcribe: vi.fn(),
-  create: vi.fn(async (_opts?: unknown) => ({ getBasicInfo: mocks.getBasicInfo })),
+  create: vi.fn(async (_opts: { fetch: typeof fetch }) => ({ getBasicInfo: mocks.getBasicInfo })),
 }));
 
 vi.mock("~/env", () => ({ env: mocks.env }));
@@ -119,7 +219,7 @@ vi.mock("youtube-transcript", async (importOriginal) => {
 });
 vi.mock("youtubei.js", () => ({
   Log: { setLevel: () => undefined, Level: { NONE: 0 } },
-  Innertube: { create: (opts?: unknown) => mocks.create(opts) },
+  Innertube: { create: mocks.create },
 }));
 vi.mock("ai", () => ({ transcribe: mocks.transcribe }));
 
@@ -311,6 +411,27 @@ describe("Innertube metadata — deadlines, cancellation and retries", () => {
 
   const fresh = async () => (await import("~/server/ingest/youtube-loader")).youtubeLoader;
 
+  it("stops after the first cold-start throttle even if Innertube returns a session", async () => {
+    const loader = await fresh();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 429 }));
+    const getBasicInfo = vi.fn().mockResolvedValue({ playability_status: { status: "ERROR" } });
+    mocks.create.mockReset();
+    mocks.create.mockImplementationOnce(async (opts) => {
+      await opts.fetch("https://www.youtube.com/sw.js_data").catch(() => undefined);
+      await opts.fetch("https://www.youtube.com/youtubei/v1/config").catch(() => undefined);
+      return { getBasicInfo };
+    });
+    mocks.create.mockResolvedValueOnce({ getBasicInfo });
+
+    await expect(loader.loadTranscript(ref)).rejects.toThrow("YouTube HTTP 429");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(getBasicInfo).not.toHaveBeenCalled();
+
+    await expect(loader.loadTranscript(ref)).rejects.toThrow("YouTube player returned ERROR");
+    expect(mocks.create).toHaveBeenCalledTimes(2);
+    expect(getBasicInfo).toHaveBeenCalledTimes(1);
+  });
+
   it("settles at the 15s metadata deadline while the session start is still pending, then recovers after 30s", async () => {
     const loader = await fresh();
     vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({}, { status: 401 }));
@@ -340,8 +461,8 @@ describe("Innertube metadata — deadlines, cancellation and retries", () => {
       );
     });
     mocks.create.mockReset();
-    mocks.create.mockImplementationOnce(async (opts?: unknown) => ({
-      getBasicInfo: vi.fn(() => (opts as { fetch: typeof fetch }).fetch("https://www.youtube.com/youtubei/v1/player")),
+    mocks.create.mockImplementationOnce(async (opts) => ({
+      getBasicInfo: vi.fn(() => opts.fetch("https://www.youtube.com/youtubei/v1/player")),
     }));
     const meta = loader.loadMeta(ref);
     await vi.advanceTimersByTimeAsync(15_100);
