@@ -159,8 +159,10 @@ deploy the new code**: it adds `uploader_id` and browser `input_mode`, and repla
 source identity pair with the single `(kind, external_id, uploader_id) NULLS NOT DISTINCT`
 constraint. When it asks whether to truncate `Nexus_source`, answer **No**: existing rows are
 already unique. Every later `db:push` drops and re-creates that same constraint (drizzle-kit
-cannot read `NULLS NOT DISTINCT` back); that is expected and safe. The new code cannot read the old schema; old deployments can still
-serve chat but cannot import until they are replaced.
+cannot read `NULLS NOT DISTINCT` back). That is harmless on small tables, but the constraint
+is briefly missing while it is rebuilt, so run later pushes outside imports. The new code
+cannot read the old schema; old deployments can still serve chat but cannot import until they
+are replaced.
 
 ## Quality checks
 
