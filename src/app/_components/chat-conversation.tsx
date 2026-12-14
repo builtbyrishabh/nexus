@@ -4,7 +4,12 @@ import "./chat-schema-config";
 
 import { useChat } from "@ai-sdk/react";
 import { Check, Copy, RotateCcw } from "lucide-react";
-import { DefaultChatTransport, type UIMessage } from "ai";
+import {
+  type ChatStatus,
+  DefaultChatTransport,
+  isToolUIPart,
+  type UIMessage,
+} from "ai";
 import {
   type ComponentProps,
   type ComponentType,
@@ -30,6 +35,7 @@ import {
   MessageActions,
   MessageContent,
 } from "~/components/ai-elements/message";
+import { Shimmer } from "~/components/ai-elements/shimmer";
 import {
   CHAT_LENGTH_ERROR,
   CHAT_QUOTA_ERROR,
@@ -59,6 +65,35 @@ function PlainText({ text }: { text: string }) {
 /** An answer before Markdown formatting; citation markers are UI metadata, not prose. */
 function PlainAnswer({ message }: CitedAnswerProps) {
   return <PlainText text={stripCitations(textOf(message))} />;
+}
+
+/**
+ * The label shown while a reply has no words yet, or null once it does. The stream opens with
+ * the source search's tool calls before any answer text, so an assistant message can exist
+ * long before there is anything to read.
+ */
+export function waitingLabel(
+  messages: UIMessage[],
+  status: ChatStatus,
+  savedTailId: string | undefined,
+): "Thinking…" | "Searching sources…" | null {
+  const last = messages.at(-1);
+  if (last?.role === "user") {
+    // A question just sent, or a saved one whose answer is still running elsewhere.
+    const pending =
+      status === "submitted" || (status === "ready" && last.id === savedTailId);
+    return pending ? "Thinking…" : null;
+  }
+  const replying = status === "submitted" || status === "streaming";
+  // Models can stream leading whitespace ("\n\n") before the first word.
+  if (last?.role !== "assistant" || !replying || textOf(last).trim()) return null;
+  // The agent's only tool is the source search; name it while it runs.
+  const searching = last.parts.some(
+    (part) =>
+      isToolUIPart(part) &&
+      (part.state === "input-streaming" || part.state === "input-available"),
+  );
+  return searching ? "Searching sources…" : "Thinking…";
 }
 
 /** One live AI SDK conversation, keyed by its persisted Mastra thread. */
@@ -130,11 +165,9 @@ export function ChatConversation({
   );
 
   const lastMessage = messages.at(-1);
-  const waiting =
-    !error &&
-    lastMessage?.role === "user" &&
-    (status === "submitted" ||
-      (status === "ready" && lastMessage.id === initialMessages.at(-1)?.id));
+  const waiting = error
+    ? null
+    : waitingLabel(messages, status, initialMessages.at(-1)?.id);
 
   async function copyAnswer(messageId: string, answer: string) {
     try {
@@ -164,6 +197,8 @@ export function ChatConversation({
         <ConversationContent className="mx-auto w-full max-w-[52rem] gap-7 px-4 py-8 md:px-6">
           {messages.map((message) => {
             const answer = textOf(message);
+            // A reply without words yet shows as the waiting label below instead.
+            if (message.role === "assistant" && !answer.trim()) return null;
             const isCurrentAssistant =
               message.role === "assistant" &&
               message.id === lastMessage?.id;
@@ -199,7 +234,6 @@ export function ChatConversation({
                 </MessageContent>
 
                 {message.role === "assistant" &&
-                  answer &&
                   (!isCurrentAssistant || status === "ready") && (
                     <MessageActions>
                       <MessageAction
@@ -216,8 +250,10 @@ export function ChatConversation({
 
           {waiting && (
             <Message from="assistant" className="max-w-full">
-              <MessageContent className="text-muted-foreground">
-                <span role="status" className="motion-safe:animate-pulse">Thinking…</span>
+              <MessageContent>
+                <span role="status">
+                  <Shimmer as="span">{waiting}</Shimmer>
+                </span>
               </MessageContent>
             </Message>
           )}
