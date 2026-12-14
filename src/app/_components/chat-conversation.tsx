@@ -28,6 +28,7 @@ import {
   useLibraryCreator,
 } from "~/app/_components/creator";
 import { SourcePanelProvider } from "~/app/_components/source-panel";
+import { countLabel } from "~/app/_components/source-view";
 import { captureEvent } from "~/lib/telemetry/client";
 import { textOf } from "~/app/_components/message-text";
 import { PromptBox } from "~/app/_components/prompt-box";
@@ -218,7 +219,7 @@ export function ChatConversation({
               <div className="min-w-0">
                 <h1 className="truncate font-semibold tracking-tight">{creator.name}</h1>
                 <p className="text-[0.8125rem] font-medium text-muted-foreground">
-                  {`Answers from ${creator.videos.length} videos`}
+                  {`Answers from ${countLabel(creator.videos.length, "video")}`}
                 </p>
               </div>
             </header>

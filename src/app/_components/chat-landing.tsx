@@ -11,6 +11,7 @@ import {
 } from "~/app/_components/creator";
 import { GuestContext } from "~/app/_components/guest-context";
 import { PromptBox } from "~/app/_components/prompt-box";
+import { countLabel } from "~/app/_components/source-view";
 import { VideoThumbnail } from "~/app/_components/video-thumbnail";
 import { Skeleton } from "~/components/ui/skeleton";
 import { GUEST_DAILY_CHAT_LIMIT } from "~/lib/chat-limits";
@@ -69,7 +70,7 @@ function VideoPreview({ videos }: Pick<LibraryCreator, "videos">) {
         href="/sources"
         className="inline-flex min-h-8 items-center gap-1.5 justify-self-start rounded-md text-sm font-semibold text-muted-foreground hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
       >
-        All {videos.length} videos <ArrowRight className="size-4" aria-hidden="true" />
+        All {countLabel(videos.length, "video")} <ArrowRight className="size-4" aria-hidden="true" />
       </Link>
     </section>
   );
@@ -136,7 +137,7 @@ export function ChatLanding({ onStart }: { onStart: (text: string) => void }) {
               <p className="text-lg font-bold tracking-tight lg:text-xl">{name}</p>
               <p className="text-sm font-medium text-muted-foreground">
                 {handle && handle !== name && `${handle} · `}
-                {videos.length} videos
+                {countLabel(videos.length, "video")}
               </p>
             </div>
           </div>
