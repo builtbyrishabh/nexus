@@ -40,6 +40,7 @@ import {
   importItemError,
   isActiveImport,
   queuedLabel,
+  queuedPhrase,
 } from "~/app/_components/source-view";
 import {
   canonicalYouTubeUrl,
@@ -78,8 +79,13 @@ export function SourcesPage() {
   // The count field's raw text; null shows the maximum. The form validates it natively on submit.
   const [importCount, setImportCount] = useState<string | null>(null);
   useEffect(() => {
-    const saved = extensionIdSchema.safeParse(linkedExtension ?? localStorage.getItem("nexus-extension-id"));
-    if (saved.success) { setExtensionId(saved.data); localStorage.setItem("nexus-extension-id", saved.data); }
+    // Remembering the extension is best-effort: denied storage must not take down manual imports.
+    try {
+      const saved = extensionIdSchema.safeParse(linkedExtension ?? localStorage.getItem("nexus-extension-id"));
+      if (!saved.success) return;
+      setExtensionId(saved.data);
+      localStorage.setItem("nexus-extension-id", saved.data);
+    } catch {}
   }, [linkedExtension]);
   const browser = useBrowserImport(extensionId, userId, (jobId) => {
     void setImportQuery({ import: null, job: jobId });
@@ -97,11 +103,13 @@ export function SourcesPage() {
   const returnUrl = returnParams.size ? `/sources?${returnParams}` : "/sources";
 
   const discoveryTarget = useRef<string | null>(null);
+  // "Try again" after a failed lookup bumps this, so the same target is looked up once more.
+  const [lookupAttempt, setLookupAttempt] = useState(0);
   useEffect(() => { discoveryTarget.current = null; }, [userId]);
   useEffect(() => {
     if (!handoff || !isSignedIn || !extensionId || !capacity.data || capacity.data.remaining === 0 || browser.busy) return;
     // Library changes (a removal, a finished import) re-run discovery against the new skip list.
-    const key = `${userId}:${handoff}:${extensionId}:${capacity.data.used}:${capacity.data.skipIds.length}`;
+    const key = `${userId}:${handoff}:${extensionId}:${capacity.data.used}:${capacity.data.skipIds.length}:${lookupAttempt}`;
     if (discoveryTarget.current === key) return;
     discoveryTarget.current = key;
     browser.clearDiscovery(); setImportCount(null);
@@ -110,7 +118,7 @@ export function SourcesPage() {
       if (target?.kind === "video") void browser.resolveVideo(target.id, capacity.data.skipIds);
       else void browser.discover(handoff, capacity.data.remaining, capacity.data.skipIds);
     }
-  }, [handoff, isSignedIn, extensionId, capacity.data, browser, userId]);
+  }, [handoff, isSignedIn, extensionId, capacity.data, browser, userId, lookupAttempt]);
   const sources = api.imports.sources.useQuery();
   // Poll every active job from persisted state, so a reload keeps following an accepted upload.
   const jobs = api.imports.list.useQuery(undefined, {
@@ -258,7 +266,7 @@ export function SourcesPage() {
             {capacity.isLoading && <p className="mt-3 text-sm text-muted-foreground">Checking your library limit…</p>}
             {capacity.error && <p role="alert" className="mt-3 text-sm text-destructive">Could not load your library limit. <button className="underline" onClick={() => void capacity.refetch()}>Try again</button></p>}
             {capacity.data && <p className="mt-3 text-sm text-muted-foreground">{capacity.data.used} of {countLabel(capacity.data.limit, "library video")} used · {countLabel(capacity.data.remaining, "slot")} available. {capacity.data.remaining === 0 && <a href="https://github.com/builtbyrishabh/nexus#run-locally" className="underline">Remove a video or raise your self-hosted limit.</a>}</p>}
-            {browser.error && <p role="alert" className="mt-3 text-sm text-destructive">{browser.error} {handoff && <button className="underline" onClick={() => { discoveryTarget.current = null; void capacity.refetch(); }}>Try again</button>}</p>}
+            {browser.error && <p role="alert" className="mt-3 text-sm text-destructive">{browser.error} {handoff && <button className="underline" onClick={() => setLookupAttempt((attempt) => attempt + 1)}>Try again</button>}</p>}
             {!handoff && (
               <form
                 className="flex flex-col gap-2 sm:flex-row"
@@ -494,7 +502,7 @@ export function SourcesPage() {
                       <p className="mt-2 text-xs text-muted-foreground">
                         {job.summary.ingested} ready · {job.summary.skipped}{" "}
                         {ALREADY_INDEXED_LABEL} · {job.summary.processing} indexing ·{" "}
-                        {job.summary.queued} {queuedLabel(job.inputMode).toLowerCase()} · {job.summary.failed} failed
+                        {job.summary.queued} {queuedPhrase(job.inputMode)} · {job.summary.failed} failed
                       </p>
                     </button>
                   );

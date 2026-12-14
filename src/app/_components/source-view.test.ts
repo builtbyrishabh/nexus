@@ -6,6 +6,7 @@ import {
   importStatusLabel,
   isActiveImport,
   libraryCreator,
+  queuedPhrase,
   type ImportOverview,
 } from "~/app/_components/source-view";
 
@@ -65,6 +66,11 @@ describe("source import view states", () => {
     [0, 0, "Indexing"],
   ] as const)("browser job with %i queued, %i indexing → %s", (queued, processing, label) => {
     expect(importStatusLabel(job("processing", browserSummary(queued, processing), "browser"))).toBe(label);
+  });
+
+  it("keeps Chrome capitalized in the mid-sentence queued count", () => {
+    expect(queuedPhrase("browser")).toBe("waiting for Chrome");
+    expect(queuedPhrase("server")).toBe("queued");
   });
 
   it("keeps capture failures distinct from indexing errors", () => {

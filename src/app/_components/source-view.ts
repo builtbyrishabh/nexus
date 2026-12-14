@@ -60,9 +60,15 @@ export function countLabel(count: number, noun: string): string {
   return `${count} ${count === 1 ? noun : `${noun}s`}`;
 }
 
-/** Queued browser videos wait for Chrome to capture them; queued server videos wait for the worker. */
+/** Queued browser videos wait for Chrome to capture them; queued server videos wait for the worker. Mid-sentence form. */
+export function queuedPhrase(inputMode: ImportOverview["inputMode"]): string {
+  return inputMode === "browser" ? "waiting for Chrome" : "queued";
+}
+
+/** `queuedPhrase` at the start of a label. Only the first letter changes, so "Chrome" keeps its capital. */
 export function queuedLabel(inputMode: ImportOverview["inputMode"]): string {
-  return inputMode === "browser" ? "Waiting for Chrome" : "Queued";
+  const phrase = queuedPhrase(inputMode);
+  return phrase.charAt(0).toUpperCase() + phrase.slice(1);
 }
 
 export function importStatusLabel(job: ImportOverview): string {
