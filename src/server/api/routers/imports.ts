@@ -43,12 +43,25 @@ const importProcedure = protectedProcedure.use(async ({ next }) => {
   return result;
 });
 
-/** Admit the videos to the library, then spend one daily import allowance. */
-async function admitImport(userId: string, videoIds?: readonly string[]) {
-  await admitLibraryVideos(userId, videoIds);
+/**
+ * Admit the videos to the library, then spend one daily import allowance. With `requireNew`, a batch
+ * of videos the user already has is refused first, so it spends nothing.
+ */
+async function admitImport(userId: string, videoIds?: readonly string[], requireNew = false) {
+  const admission = await admitLibraryVideos(userId, videoIds);
+  if (requireNew && admission.newIds.length === 0) {
+    throw new TRPCError({ code: "CONFLICT", message: "These videos are already in your library" });
+  }
   if (!(await consumeDailyQuota(userId, "import"))) {
     throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Daily import limit reached" });
   }
+  return admission;
+}
+
+/** A video scope is admitted by ID (an owned one is free); a channel's videos are unknown until discovery, so it needs one free slot. */
+function scopeVideoIds(scope: string) {
+  const target = parseYouTubeScope(scope);
+  return target?.kind === "video" ? [target.id] : undefined;
 }
 
 /**
@@ -59,8 +72,8 @@ async function admitImport(userId: string, videoIds?: readonly string[]) {
 export const importsRouter = createTRPCRouter({
   capacity: protectedProcedure.query(({ ctx }) => libraryVideoCapacity(ctx.userId)),
   startBrowserImport: importProcedure.input(browserStartSchema).mutation(async ({ ctx, input }) => {
-    await admitImport(ctx.userId, input.videoIds);
-    return startBrowserImport(ctx.userId, input);
+    const { newIds } = await admitImport(ctx.userId, input.videoIds, true);
+    return startBrowserImport(ctx.userId, { ...input, videoIds: newIds });
   }),
   uploadCapture: importProcedure.input(captureUploadSchema).mutation(({ ctx, input }) => uploadBrowserCapture(ctx.userId, input.jobId, input.itemId, input.capture)),
   captureFailed: importProcedure.input(captureFailureSchema).mutation(({ ctx, input }) => reportBrowserCaptureFailure(ctx.userId, input.jobId, input.itemId, input.error)),
@@ -79,9 +92,7 @@ export const importsRouter = createTRPCRouter({
   start: importProcedure
     .input(importInput)
     .mutation(async ({ ctx, input }) => {
-      const target = parseYouTubeScope(input.scope);
-      // A channel's videos are unknown until discovery, so it needs one free slot.
-      await admitImport(ctx.userId, target?.kind === "video" ? [target.id] : undefined);
+      await admitImport(ctx.userId, scopeVideoIds(input.scope));
       return startChannelImport(ctx.userId, input.scope);
     }),
 
@@ -101,7 +112,10 @@ export const importsRouter = createTRPCRouter({
       if (!canRetryImport(job.status, job.summary.failed, job.inputMode)) {
         throw new TRPCError({ code: "CONFLICT" });
       }
-      await admitImport(ctx.userId, job.items.filter((item) => item.status === "failed").map((item) => item.videoId));
+      // A job with no saved items (discovery failed) admits like a new start.
+      await admitImport(ctx.userId, job.items.length
+        ? job.items.filter((item) => item.status === "failed").map((item) => item.videoId)
+        : scopeVideoIds(job.scope));
       return retryFailedChannelImport(ctx.userId, input.jobId);
     }),
 });

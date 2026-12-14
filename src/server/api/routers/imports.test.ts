@@ -196,7 +196,28 @@ describe("imports router ownership boundary", () => {
     expect(service.start).not.toHaveBeenCalled();
     service.get.mockResolvedValue(retryableJob);
     await expect(caller("user-a").retryFailures({ jobId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // A server job whose discovery failed has no items: its retry admits like the channel start.
+    service.get.mockResolvedValue({ ...retryableJob, scope: "@creator", summary: { failed: 0 }, items: [] });
+    await expect(caller("user-a").retryFailures({ jobId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(library.admit).toHaveBeenLastCalledWith("user-a", undefined);
     expect(quota.consume).not.toHaveBeenCalled();
+    expect(service.retry).not.toHaveBeenCalled();
+  });
+
+  it("starts a browser batch with only its new videos, and refuses an all-owned batch before quota", async () => {
+    const input = {
+      scope: "@TED",
+      videoIds: ["5e37ZT3SQbk", "UF8uR6Z6KLc"],
+      creator: { channelId: "UCAuUUnT6oDeKwE6v1NGQxug", author: "TED" },
+    };
+    await expect(caller("user-a").startBrowserImport(input)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(quota.consume).not.toHaveBeenCalled();
+    expect(service.browserStart).not.toHaveBeenCalled();
+    library.admit.mockResolvedValueOnce({ newIds: ["UF8uR6Z6KLc"], remaining: 10 });
+    service.browserStart.mockResolvedValueOnce({ jobId });
+    await expect(caller("user-a").startBrowserImport(input)).resolves.toEqual({ jobId });
+    expect(service.browserStart).toHaveBeenCalledExactlyOnceWith("user-a", { ...input, videoIds: ["UF8uR6Z6KLc"] });
+    expect(quota.consume).toHaveBeenCalledOnce();
   });
 
   it("browser Resume cannot spend relaunch quota, while explicit failed recapture can retry active jobs", async () => {

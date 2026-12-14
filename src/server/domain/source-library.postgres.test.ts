@@ -279,7 +279,7 @@ describe.skipIf(!connectionString)("source library in Postgres", () => {
     // Shaped like the extension's resolve/discovery: YouTube's own channel URL, as oEmbed and ownerUrls send it.
     const creator = { channelId: "UCAuUUnT6oDeKwE6v1NGQxug", author: "TED", channelUrl: "http://www.youtube.com/@TED" };
     const videoIds = ["5e37ZT3SQbk", "fAo8NndhFTU", "oVWem9yjsLY", "oTupgrHS4GU", "K3XG7ndEq74", "qzcpdqdxeKo", "Wv9wTfGidXQ", "Gswo90kocHU", "SzNTvqvxswM", "UF8uR6Z6KLc", "qsXxckCbci0"];
-    await expect(service.startBrowserImport("browser-owner", { scope: "@TED", creator, videoIds })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(library.admitLibraryVideos("browser-owner", videoIds)).rejects.toMatchObject({ code: "FORBIDDEN" });
     const { jobId } = await service.startBrowserImport("browser-owner", { scope: "@TED", creator, videoIds: videoIds.slice(0, 2) });
     const job = await service.getChannelImport("browser-owner", jobId);
     if (!job) throw new Error("Job missing");

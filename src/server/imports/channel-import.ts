@@ -17,7 +17,6 @@ import {
 import type { z } from "zod";
 import { browserStartSchema, type BrowserCapture } from "~/lib/browser-import";
 import { creatorHandleOf } from "~/lib/youtube-url";
-import { admitLibraryVideos } from "~/server/domain/source-library";
 import { completeImport, runBrowserItem, runChannelImport } from "~/workflows/channel-import";
 
 const restartableJobStatuses: Array<"queued" | "completed" | "failed"> = [
@@ -252,19 +251,17 @@ export async function retryFailedChannelImport(userId: string, jobId: string) {
 }
 
 /**
- * Save the fixed list of new videos before capture. Admission runs again here to pick the new IDs
- * and re-check capacity; it is not atomic with the insert, so a concurrent import can slip past it.
+ * Save the fixed list of new videos (already admitted by the caller) before capture. Admission is
+ * not atomic with the insert, so a concurrent import can slip past it.
  */
 export async function startBrowserImport(userId: string, input: z.infer<typeof browserStartSchema>) {
-  const { newIds: ids } = await admitLibraryVideos(userId, input.videoIds);
-  if (ids.length === 0) throw new ImportRefusedError("CONFLICT", "These videos are already in your library");
   const job = await db.transaction(async (tx) => {
     const [saved] = await tx.insert(channelImport).values({
       userId, scope: input.scope, inputMode: "browser", status: "processing",
       creatorHandle: creatorHandleOf(input.creator.channelUrl, input.creator.channelId), startedAt: new Date(),
     }).returning({ id: channelImport.id });
     if (!saved) throw new Error("Failed to create the browser import");
-    await tx.insert(channelImportItem).values(ids.map((externalId, position) => ({ jobId: saved.id, externalId, position })));
+    await tx.insert(channelImportItem).values(input.videoIds.map((externalId, position) => ({ jobId: saved.id, externalId, position })));
     return saved;
   });
   after(() => captureEvent(userId, { event: "import_started", properties: { import_id: job.id, run_id: `browser:${job.id}` } }));
