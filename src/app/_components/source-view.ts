@@ -36,10 +36,12 @@ export function libraryCreator(sources: RouterOutputs["imports"]["sources"]) {
     const videos = sources
       .filter((video) => creatorKey(video) === key)
       .sort((a, b) => (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0));
+    const hasPublicVideos = videos.some((video) => video.isPublic);
     return {
       name,
       handle,
-      portrait: source.isPublic ? "/creators/alexhormozi.jpg" : null,
+      portrait: hasPublicVideos ? "/creators/alexhormozi.jpg" : null,
+      hasPublicVideos,
       videos,
     };
   }
