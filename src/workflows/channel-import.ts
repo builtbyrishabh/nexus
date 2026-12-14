@@ -140,8 +140,8 @@ async function discoverImportItems(job: ChannelImport): Promise<ImportWorkItem[]
     throw new UserFacingError("The channel has no discoverable videos");
   }
   // Videos the user can already open are free; the remaining slots go to the newest new uploads.
-  const admitted = new Set(discovered.refs.map((ref) => ref.externalId).filter((id) => !skipIds.includes(id)).slice(0, remaining));
-  const refs = discovered.refs.filter((ref) => skipIds.includes(ref.externalId) || admitted.has(ref.externalId));
+  const fresh = discovered.refs.filter((ref) => !skipIds.includes(ref.externalId)).slice(0, remaining);
+  const refs = discovered.refs.filter((ref) => skipIds.includes(ref.externalId) || fresh.includes(ref));
 
   return db.transaction(async (tx) => {
     const items = await tx
