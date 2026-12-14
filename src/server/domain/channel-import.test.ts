@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { FatalError } from "workflow";
 
 import {
@@ -67,12 +67,12 @@ describe("importErrorMessage", () => {
 
   it("logs anything else and shows one safe retry message", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    onTestFinished(() => log.mockRestore());
     // What Drizzle throws for a failed insert: the SQL and its parameters.
     const database = new Error('Failed query: insert into "Nexus_source" ("title") values ($1)\nparams: Private title');
     for (const error of [database, new FatalError("step crashed"), null]) {
       expect(importErrorMessage(error)).toBe(IMPORT_RETRY_MESSAGE);
     }
     expect(log).toHaveBeenCalledWith(expect.any(String), database);
-    log.mockRestore();
   });
 });

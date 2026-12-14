@@ -1,6 +1,6 @@
 vi.mock("server-only", () => ({}));
 vi.mock("next/server", () => ({ after: (task: () => unknown) => task() }));
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
   const updates: Array<Record<string, unknown>> = [];
@@ -138,6 +138,7 @@ describe("channel import launch", () => {
     mocks.start.mockResolvedValue({ runId: "run-1" });
     mocks.setRejectRunIdWrite(true);
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    onTestFinished(() => log.mockRestore());
 
     await expect(launchChannelImport("job-1", "user-1")).resolves.toBeUndefined();
 
@@ -146,7 +147,6 @@ describe("channel import launch", () => {
       event: "import_started",
       properties: { import_id: "job-1", run_id: "run-1" },
     });
-    log.mockRestore();
   });
 
   it("refuses to launch a browser job as a server batch", async () => {
