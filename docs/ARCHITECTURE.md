@@ -88,10 +88,11 @@ earlier search results from the provider prompt and strips citation markers from
 text. It keeps the original tool output and answer text in memory.
 
 The model cites claims inline as `[2]` or `[2][5]`. Each assistant message resolves numbers against its
-own completed search results. The UI numbers citation controls by first mention, groups cited
-moments by video, and omits unresolved markers. The source detail quotes `rawText` and labels
-generated `context` separately. Native AI SDK tool parts carry the same evidence during streaming
-and after reload.
+own completed search results. Chips use first-mention order and omit unresolved markers. Selecting
+a chip snapshots the answer’s cited evidence for the current thread. The desktop panel groups
+moments by video and supports inline YouTube playback. The phone sheet links out. Both quote
+`rawText` verbatim. Generated `context` stays in the tool output. Native AI SDK tool parts carry
+the same evidence during streaming and after reload.
 
 ## Ingestion
 

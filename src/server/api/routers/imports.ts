@@ -1,9 +1,13 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
-import { browserStartSchema, captureUploadSchema, captureFailureSchema } from "~/lib/browser-import";
-import { parseYouTubeScope } from "~/lib/youtube-url";
-import { importJobIdSchema, youTubeScopeSchema } from "~/lib/youtube-import-input";
+import {
+  browserStartSchema,
+  captureFailureSchema,
+  captureUploadSchema,
+  importJobIdSchema,
+} from "~/lib/browser-import";
+import { parseYouTubeScope, youTubeScopeSchema } from "~/lib/youtube-url";
 import {
   createTRPCRouter,
   protectedProcedure,

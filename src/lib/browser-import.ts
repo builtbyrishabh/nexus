@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { importJobIdSchema, youTubeScopeSchema } from "./youtube-import-input";
-import { youtubeVideoId } from "./youtube-url";
+import { channelId, youtubeVideoId, youTubeScopeSchema } from "./youtube-url";
 
+export const importJobIdSchema = z.uuid();
 export const videoIdSchema = z.string().regex(youtubeVideoId);
 export const extensionIdSchema = z.string().regex(/^[a-p]{32}$/);
 export const creatorSchema = z.object({
-  channelId: z.string().regex(/^UC[A-Za-z0-9_-]{22}$/),
+  channelId: z.string().regex(channelId),
   author: z.string().trim().min(1).max(200),
   handle: z.string().trim().regex(/^@[\p{L}\p{M}\p{N}_.·-]+$/u).optional(),
 });

@@ -46,10 +46,10 @@ export default clerkMiddleware(
         "frame-ancestors": ["none"],
         "object-src": ["none"],
         "script-src-attr": ["none"],
-        "img-src": ["data:", "blob:"],
+        "img-src": ["data:", "blob:", "https://i.ytimg.com"],
+        "frame-src": ["https://www.youtube-nocookie.com", ...toolbar],
         ...(toolbar.length > 0 && {
           "script-src": toolbar,
-          "frame-src": toolbar,
           "style-src": toolbar,
           "font-src": ["self", ...toolbar, "https://assets.vercel.com"],
         }),

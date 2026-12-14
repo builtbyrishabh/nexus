@@ -35,20 +35,21 @@ import { Progress } from "~/components/ui/progress";
 import {
   ALREADY_INDEXED_LABEL,
   countLabel,
+  creatorKey,
   importNeedsPolling,
   importStatusLabel,
   importItemError,
   isActiveImport,
   queuedLabel,
 } from "~/app/_components/source-view";
-import { importJobIdSchema, youTubeScopeSchema } from "~/lib/youtube-import-input";
 import {
   canonicalYouTubeUrl,
   isSecureYouTubeVideoUrl,
   parseYouTubeScope,
+  youTubeScopeSchema,
 } from "~/lib/youtube-url";
 import { useBrowserImport } from "./use-browser-import";
-import { extensionIdSchema } from "~/lib/browser-import";
+import { extensionIdSchema, importJobIdSchema } from "~/lib/browser-import";
 import { canRetryImport } from "~/server/domain/channel-import";
 import { api } from "~/trpc/react";
 
@@ -682,20 +683,6 @@ function ChromeImport({
       </div>
     </div>
   );
-}
-
-/**
- * Stable per-creator grouping key: prefer the handle, fall back to author.
- * Namespaced with a reserved prefix so free-text values can never collide with
- * control sentinels like "all".
- */
-function creatorKey(source: {
-  creatorHandle: string | null;
-  author: string | null;
-}) {
-  if (source.creatorHandle !== null) return `creator:${source.creatorHandle}`;
-  if (source.author !== null) return `creator:${source.author}`;
-  return "unknown";
 }
 
 function CreatorTab({

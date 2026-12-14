@@ -4,7 +4,12 @@ import "./chat-schema-config";
 
 import { useChat } from "@ai-sdk/react";
 import { Check, Copy, RotateCcw } from "lucide-react";
-import { DefaultChatTransport, type UIMessage } from "ai";
+import {
+  type ChatStatus,
+  DefaultChatTransport,
+  isToolUIPart,
+  type UIMessage,
+} from "ai";
 import {
   type ComponentProps,
   type ComponentType,
@@ -16,6 +21,13 @@ import {
 } from "react";
 
 import type { CitedAnswer as RenderedAnswer } from "~/app/_components/answer";
+import {
+  CreatorAvatar,
+  CreatorDisclaimer,
+  type LibraryCreator,
+  useLibraryCreator,
+} from "~/app/_components/creator";
+import { SourcePanelProvider } from "~/app/_components/source-panel";
 import { captureEvent } from "~/lib/telemetry/client";
 import { textOf } from "~/app/_components/message-text";
 import { PromptBox } from "~/app/_components/prompt-box";
@@ -30,6 +42,7 @@ import {
   MessageActions,
   MessageContent,
 } from "~/components/ai-elements/message";
+import { Shimmer } from "~/components/ai-elements/shimmer";
 import {
   CHAT_LENGTH_ERROR,
   CHAT_QUOTA_ERROR,
@@ -61,6 +74,44 @@ function PlainAnswer({ message }: CitedAnswerProps) {
   return <PlainText text={stripCitations(textOf(message))} />;
 }
 
+/**
+ * The label shown while a reply has no words yet, or null once it does. The stream opens with
+ * the source search's tool calls before any answer text, so an assistant message can exist
+ * long before there is anything to read.
+ */
+export function waitingLabel(
+  messages: UIMessage[],
+  status: ChatStatus,
+  savedTailId: string | undefined,
+): "Thinking…" | "Searching sources…" | null {
+  const last = messages.at(-1);
+  if (last?.role === "user") {
+    // A question just sent, or a saved one whose answer is still running elsewhere.
+    const pending =
+      status === "submitted" || (status === "ready" && last.id === savedTailId);
+    return pending ? "Thinking…" : null;
+  }
+  const replying = status === "submitted" || status === "streaming";
+  // Models can stream leading whitespace ("\n\n") before the first word.
+  if (last?.role !== "assistant" || !replying || textOf(last).trim()) return null;
+  // The agent's only tool is the source search; name it while it runs.
+  const searching = last.parts.some(
+    (part) =>
+      isToolUIPart(part) &&
+      (part.state === "input-streaming" || part.state === "input-available"),
+  );
+  return searching ? "Searching sources…" : "Thinking…";
+}
+
+function AssistantLabel({ creator }: { creator: LibraryCreator }) {
+  return (
+    <div className="flex items-center gap-2.5 text-sm font-semibold wrap-anywhere">
+      <CreatorAvatar creator={creator} className="size-6.5 text-2xl" />
+      {`From ${creator.name}’s videos`}
+    </div>
+  );
+}
+
 /** One live AI SDK conversation, keyed by its persisted Mastra thread. */
 export function ChatConversation({
   threadId,
@@ -75,6 +126,7 @@ export function ChatConversation({
   onSeedSent?: () => void;
 }) {
   const utils = api.useUtils();
+  const { data: creator } = useLibraryCreator();
   const hadHistoryRef = useRef(initialMessages.length > 0);
   const copyTimerRef = useRef<number | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -130,11 +182,9 @@ export function ChatConversation({
   );
 
   const lastMessage = messages.at(-1);
-  const waiting =
-    !error &&
-    lastMessage?.role === "user" &&
-    (status === "submitted" ||
-      (status === "ready" && lastMessage.id === initialMessages.at(-1)?.id));
+  const waiting = error
+    ? null
+    : waitingLabel(messages, status, initialMessages.at(-1)?.id);
 
   async function copyAnswer(messageId: string, answer: string) {
     try {
@@ -159,101 +209,114 @@ export function ChatConversation({
   }
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <Conversation className="min-h-0 min-w-0">
-        <ConversationContent className="mx-auto w-full max-w-[52rem] gap-7 px-4 py-8 md:px-6">
-          {messages.map((message) => {
-            const answer = textOf(message);
-            const isCurrentAssistant =
-              message.role === "assistant" &&
-              message.id === lastMessage?.id;
-
-            return (
-              <Message
-                key={message.id}
-                from={message.role}
-                className={
-                  message.role === "user"
-                    ? "max-w-[85%]"
-                    : "min-w-0 max-w-full"
-                }
-              >
-                <MessageContent
-                  className={
-                    message.role === "assistant"
-                      ? "w-full min-w-0 overflow-visible text-base"
-                      : undefined
-                  }
-                >
-                  {message.role === "assistant" ? (
-                    <Suspense fallback={<PlainAnswer message={message} threadId={threadId} />}>
-                      <CitedAnswer
-                        message={message}
-                        threadId={threadId}
-                        streaming={status === "streaming" && isCurrentAssistant}
-                      />
-                    </Suspense>
-                  ) : (
-                    <PlainText text={answer} />
-                  )}
-                </MessageContent>
-
-                {message.role === "assistant" &&
-                  answer &&
-                  (!isCurrentAssistant || status === "ready") && (
-                    <MessageActions>
-                      <MessageAction
-                        tooltip={copiedId === message.id ? "Copied" : "Copy answer"}
-                        onClick={() => void copyAnswer(message.id, answer)}
-                      >
-                        {copiedId === message.id ? <Check /> : <Copy />}
-                      </MessageAction>
-                    </MessageActions>
-                  )}
-              </Message>
-            );
-          })}
-
-          {waiting && (
-            <Message from="assistant" className="max-w-full">
-              <MessageContent className="text-muted-foreground">
-                <span role="status" className="motion-safe:animate-pulse">Thinking…</span>
-              </MessageContent>
-            </Message>
+    <div className="flex min-h-0 min-w-0 flex-1">
+      <SourcePanelProvider threadId={threadId}>
+        <div className="mx-auto flex min-h-0 min-w-0 max-w-[47.5rem] flex-1 flex-col px-4 md:px-10">
+          {creator && (
+            <header className="flex items-center gap-3 border-b py-2 md:pt-2.5 md:pb-4">
+              <CreatorAvatar creator={creator} className="size-9 text-4xl md:size-10" />
+              <div className="min-w-0">
+                <h1 className="truncate font-semibold tracking-tight">{creator.name}</h1>
+                <p className="text-[0.8125rem] font-medium text-muted-foreground">
+                  {`Answers from ${creator.videos.length} videos`}
+                </p>
+              </div>
+            </header>
           )}
+          <Conversation className="min-h-0 min-w-0">
+            <ConversationContent className="gap-7 px-0 py-7">
+              {messages.map((message) => {
+                const answer = textOf(message);
+                // A reply without words yet shows as the waiting label below instead.
+                if (message.role === "assistant" && !answer.trim()) return null;
+                const isCurrentAssistant =
+                  message.role === "assistant" && message.id === lastMessage?.id;
 
-          {error && (
-            <div className="rounded-xl border border-destructive/25 bg-destructive/5 p-4 text-sm">
-              <p className="font-medium text-destructive">
-                {knownError ?? "Nexus couldn't finish that response."}
-              </p>
-              {!knownError && (
-                <button
-                  type="button"
-                  onClick={retryLastResponse}
-                  className="mt-2 inline-flex items-center gap-1.5 font-medium text-foreground hover:underline"
-                >
-                  <RotateCcw className="size-3.5" /> Retry response
-                </button>
+                return (
+                  <Message
+                    key={message.id}
+                    from={message.role}
+                    className={message.role === "user" ? "max-w-[85%]" : "min-w-0 max-w-full"}
+                  >
+                    {message.role === "assistant" && creator && (
+                      <AssistantLabel creator={creator} />
+                    )}
+                    <MessageContent
+                      className={
+                        message.role === "assistant"
+                          ? "w-full min-w-0 overflow-visible text-base"
+                          : "text-[0.9375rem] font-medium group-[.is-user]:rounded-2xl group-[.is-user]:rounded-br-sm"
+                      }
+                    >
+                      {message.role === "assistant" ? (
+                        <Suspense fallback={<PlainAnswer message={message} />}>
+                          <CitedAnswer
+                            message={message}
+                            streaming={status === "streaming" && isCurrentAssistant}
+                          />
+                        </Suspense>
+                      ) : (
+                        <PlainText text={answer} />
+                      )}
+                    </MessageContent>
+
+                    {message.role === "assistant" &&
+                      (!isCurrentAssistant || status === "ready") && (
+                        <MessageActions>
+                          <MessageAction
+                            tooltip={copiedId === message.id ? "Copied" : "Copy answer"}
+                            onClick={() => void copyAnswer(message.id, answer)}
+                          >
+                            {copiedId === message.id ? <Check /> : <Copy />}
+                          </MessageAction>
+                        </MessageActions>
+                      )}
+                  </Message>
+                );
+              })}
+
+              {waiting && (
+                <Message from="assistant" className="max-w-full">
+                  {creator && <AssistantLabel creator={creator} />}
+                  <MessageContent>
+                    <span role="status">
+                      <Shimmer as="span">{waiting}</Shimmer>
+                    </span>
+                  </MessageContent>
+                </Message>
               )}
-            </div>
-          )}
-        </ConversationContent>
-        <ConversationScrollButton className="bottom-3 z-10 shadow-sm" />
-      </Conversation>
 
-      <div className="shrink-0 bg-background/95 px-4 pb-4 pt-2 backdrop-blur md:px-6">
-        <div className="mx-auto w-full max-w-[52rem]">
-          <PromptBox
-            status={status}
-            onStop={stop}
-            onSubmit={(text) => void sendMessage({ text })}
-          />
-          <p className="mt-2 text-center text-xs text-muted-foreground">
-            Answers are grounded in your sources. Check citations for important details.
-          </p>
+              {error && (
+                <div className="rounded-xl border border-destructive/25 bg-destructive/5 p-4 text-sm">
+                  <p className="font-medium text-destructive">
+                    {knownError ?? "Nexus couldn't finish that response."}
+                  </p>
+                  {!knownError && (
+                    <button
+                      type="button"
+                      onClick={retryLastResponse}
+                      className="mt-2 inline-flex items-center gap-1.5 font-medium text-foreground hover:underline"
+                    >
+                      <RotateCcw className="size-3.5" /> Retry response
+                    </button>
+                  )}
+                </div>
+              )}
+            </ConversationContent>
+            <ConversationScrollButton className="bottom-3 z-10 shadow-sm" />
+          </Conversation>
+
+          <div className="shrink-0 pt-3 pb-[env(safe-area-inset-bottom)]">
+            <PromptBox
+              placeholder="Ask a follow-up…"
+              status={status}
+              onStop={stop}
+              onSubmit={(text) => void sendMessage({ text })}
+            />
+            {creator && <CreatorDisclaimer name={creator.name} />}
+          </div>
         </div>
-      </div>
+      </SourcePanelProvider>
     </div>
   );
 }

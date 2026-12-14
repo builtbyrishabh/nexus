@@ -1,12 +1,27 @@
 import { describe, expect, it } from "vitest";
 
-import { youTubeScopeSchema } from "./youtube-import-input";
-import { canonicalYouTubeUrl, creatorHandleOf, isSecureYouTubeVideoUrl, parseYouTubeScope } from "./youtube-url";
+import {
+  canonicalYouTubeUrl,
+  creatorHandleOf,
+  isSecureYouTubeVideoUrl,
+  parseYouTubeScope,
+  youTubeEmbedUrl,
+  youTubeScopeSchema,
+  youTubeVideoId,
+} from "./youtube-url";
 
 const videoId = "UF8uR6Z6KLc";
 const channelId = "UC0123456789abcdefghijkl";
 
 describe("YouTube scopes", () => {
+  it("builds a privacy-enhanced player from a deep link", () => {
+    expect(youTubeVideoId(`https://www.youtube.com/watch?v=${videoId}&t=754`)).toBe(videoId);
+    const embed = `https://www.youtube-nocookie.com/embed/${videoId}?`;
+    expect(youTubeEmbedUrl(videoId, 754.8)).toBe(`${embed}start=754&autoplay=1`);
+    expect(youTubeEmbedUrl(videoId, 0)).toBe(`${embed}start=0&autoplay=1`);
+    expect(youTubeEmbedUrl(videoId)).toBe(`${embed}autoplay=1`);
+  });
+
   it.each([
     `https://www.youtube.com/watch/?v=${videoId}&t=65`,
     `https://youtu.be/${videoId}`,
@@ -29,6 +44,7 @@ describe("YouTube scopes", () => {
   ])("accepts supported import scopes", (value, expected) => {
     expect(parseYouTubeScope(value)).toMatchObject(expected);
     expect(youTubeScopeSchema.safeParse(value).success).toBe(true);
+    expect(youTubeVideoId(value)).toBeNull();
     expect(isSecureYouTubeVideoUrl(value)).toBe(false);
   });
 
@@ -47,6 +63,7 @@ describe("YouTube scopes", () => {
   ])("rejects unsupported and malformed inputs", (value) => {
     expect(parseYouTubeScope(value)).toBeNull();
     expect(youTubeScopeSchema.safeParse(value).success).toBe(false);
+    expect(youTubeVideoId(value)).toBeNull();
     expect(isSecureYouTubeVideoUrl(value)).toBe(false);
     expect(canonicalYouTubeUrl(value)).toBeNull();
   });
@@ -54,6 +71,7 @@ describe("YouTube scopes", () => {
   it("accepts a legacy HTTP video URL for import only", () => {
     const value = `http://www.youtube.com/watch/?v=${videoId}`;
     expect(youTubeScopeSchema.safeParse(value).success).toBe(true);
+    expect(youTubeVideoId(value)).toBeNull();
     expect(isSecureYouTubeVideoUrl(value)).toBe(false);
   });
 

@@ -1,13 +1,6 @@
 "use client";
 
-import { Show, SignInButton, UserButton } from "@clerk/nextjs";
-import {
-  Library,
-  LogIn,
-  MessageSquare,
-  Plus,
-} from "lucide-react";
-import Image from "next/image";
+import { Library, MessageSquare, Plus } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQueryState } from "nuqs";
@@ -16,6 +9,7 @@ import { useRef, useState } from "react";
 import { ChatItem } from "~/app/_components/chat-item";
 import { removeChat, renameChat } from "~/app/_components/chat-list";
 import { ThemeToggle } from "~/app/_components/theme-toggle";
+import { useNewChat } from "~/app/_components/use-new-chat";
 import {
   Sidebar as SidebarRoot,
   SidebarContent,
@@ -38,6 +32,7 @@ export function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const utils = api.useUtils();
+  const { newChat } = useNewChat();
   const { setOpenMobile, state } = useSidebar();
   const [activeId, setActiveId] = useQueryState("id");
   const [chatActionError, setChatActionError] = useState<string | null>(null);
@@ -89,13 +84,6 @@ export function Sidebar() {
 
   const onChats = pathname === "/chats";
 
-  function newChat() {
-    setOpenMobile(false);
-    deletedActiveChat.current = null;
-    if (onChats) void setActiveId(null);
-    else router.push("/chats");
-  }
-
   function selectThread(id: string) {
     setOpenMobile(false);
     deletedActiveChat.current = null;
@@ -106,33 +94,20 @@ export function Sidebar() {
   return (
     <SidebarRoot collapsible="icon">
       <SidebarHeader>
-        <div className="flex items-center gap-1 group-data-[collapsible=icon]:justify-center">
-          <SidebarMenu className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
-            <SidebarMenuItem>
-              <SidebarMenuButton asChild size="lg" tooltip="Nexus">
-                <Link href="/chats" onClick={() => setOpenMobile(false)}>
-                  <Image
-                    src="/nexus-logo.svg"
-                    alt=""
-                    width={32}
-                    height={32}
-                    priority
-                    className="size-8 shrink-0"
-                  />
-                  <span className="text-base font-semibold">Nexus</span>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-          <SidebarTrigger
-            aria-label={state === "expanded" ? "Collapse sidebar" : "Expand sidebar"}
-            title={state === "expanded" ? "Collapse sidebar" : "Expand sidebar"}
-            className="shrink-0 group-data-[collapsible=icon]:mx-auto"
-          />
-        </div>
+        <SidebarTrigger
+          aria-label={state === "expanded" ? "Collapse sidebar" : "Expand sidebar"}
+          title={state === "expanded" ? "Collapse sidebar" : "Expand sidebar"}
+          className="group-data-[collapsible=icon]:mx-auto"
+        />
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton onClick={newChat} tooltip="New chat">
+            <SidebarMenuButton
+              onClick={() => {
+                deletedActiveChat.current = null;
+                newChat();
+              }}
+              tooltip="New chat"
+            >
               <Plus />
               <span>New chat</span>
             </SidebarMenuButton>
@@ -156,11 +131,11 @@ export function Sidebar() {
                 <SidebarMenuButton
                   asChild
                   isActive={pathname === "/sources"}
-                  tooltip="Sources"
+                  tooltip="Library"
                 >
                   <Link href="/sources" onClick={() => setOpenMobile(false)}>
                     <Library />
-                    <span>Sources</span>
+                    <span>Library</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
@@ -227,28 +202,6 @@ export function Sidebar() {
           <SidebarMenuItem>
             <ThemeToggle />
           </SidebarMenuItem>
-          <Show when="signed-in">
-            <SidebarMenuItem>
-              <SidebarMenuButton asChild tooltip="Account" size="lg">
-                <div>
-                  <UserButton appearance={{ elements: { avatarBox: "size-7" } }} />
-                  <span>Account</span>
-                </div>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </Show>
-          {/* Guests are using the public demo; signing in adds their own channels. */}
-          <Show when="signed-out">
-            <SidebarMenuItem>
-              {/* Land on a fresh chat: the guest's open thread isn't the new account's. */}
-              <SignInButton forceRedirectUrl="/chats" signUpForceRedirectUrl="/chats">
-                <SidebarMenuButton tooltip="Sign in to add your own channels">
-                  <LogIn />
-                  <span>Sign in to add your channels</span>
-                </SidebarMenuButton>
-              </SignInButton>
-            </SidebarMenuItem>
-          </Show>
         </SidebarMenu>
       </SidebarFooter>
       <SidebarRail />
