@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   countLabel,
   importItemError,
-  importNeedsPolling,
   importStatusLabel,
   isActiveImport,
   libraryCreator,
@@ -18,7 +17,6 @@ function job(
   return {
     id: "00000000-0000-4000-8000-000000000033",
     inputMode,
-    queuedItemIds: [],
     scope: "UC123",
     creatorHandle: "creator",
     status,
@@ -61,17 +59,12 @@ describe("source import view states", () => {
 
   const browserSummary = (queued: number, processing: number) => ({ ...partialSummary, queued, processing });
   it.each([
-    // [queued, processing, accepted upload] → label, polls
-    [1, 0, false, "Waiting for Chrome", false],
-    [1, 0, true, "Waiting for Chrome", true],
-    [1, 1, false, "Indexing", true],
-    // Every item settled but completion not written yet: keep polling until it is.
-    [0, 0, false, "Indexing", true],
-  ] as const)("browser job with %i queued, %i indexing, accepted %s → %s, polls %s", (queued, processing, accepted, label, polls) => {
-    const browserJob = job("processing", browserSummary(queued, processing), "browser");
-    expect(importStatusLabel(browserJob)).toBe(label);
-    expect(importNeedsPolling(browserJob, accepted)).toBe(polls);
-    expect(importNeedsPolling({ ...browserJob, status: "completed" }, false)).toBe(false);
+    [1, 0, "Waiting for Chrome"],
+    [1, 1, "Indexing"],
+    // Every item settled but completion not written yet.
+    [0, 0, "Indexing"],
+  ] as const)("browser job with %i queued, %i indexing → %s", (queued, processing, label) => {
+    expect(importStatusLabel(job("processing", browserSummary(queued, processing), "browser"))).toBe(label);
   });
 
   it("keeps capture failures distinct from indexing errors", () => {

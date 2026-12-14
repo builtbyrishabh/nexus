@@ -31,14 +31,12 @@ export function useBrowserImport(extensionId: string | null, userId: string | nu
   const retry = api.imports.retryFailures.useMutation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Item IDs whose upload Workflow accepted, per job; the page polls while any is still queued.
-  const [accepted, setAccepted] = useState<Record<string, string[]>>({});
   const [discovery, setDiscovery] = useState<BrowserDiscovery | null>(null);
   const liveUser = useRef(userId);
   liveUser.current = userId;
   const running = useRef(false);
   const generation = useRef(0);
-  useEffect(() => { generation.current++; setDiscovery(null); setAccepted({}); }, [userId]);
+  useEffect(() => { generation.current++; setDiscovery(null); }, [userId]);
   useEffect(() => () => { generation.current++; }, []);
 
   async function refresh(jobId: string) {
@@ -70,8 +68,6 @@ export function useBrowserImport(extensionId: string | null, userId: string | nu
         } else {
           if (response.type !== "capture") throw new Error(extensionHelp);
           await upload.mutateAsync({ jobId, itemId: item.id, capture: response.capture });
-          // Keep polling through the last upload until its queued → processing claim is visible.
-          if (active()) setAccepted((current) => ({ ...current, [jobId]: [...(current[jobId] ?? []), item.id] }));
         }
       } finally {
         if (active()) await refresh(jobId);
@@ -81,7 +77,7 @@ export function useBrowserImport(extensionId: string | null, userId: string | nu
   }
 
   return {
-    busy, error, discovery, accepted,
+    busy, error, discovery,
     clearDiscovery() { setDiscovery(null); setError(null); },
     resolveVideo(videoId: string, skipIds: string[]) {
       return guarded(async (active) => {

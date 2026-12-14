@@ -85,9 +85,9 @@ describe("channel import launch", () => {
       ])
       .mockResolvedValueOnce([]);
     mocks.itemsQuery.where.mockResolvedValue([
-      { id: "item-1", jobId: "job-1", status: "ingested" },
-      { id: "item-2", jobId: "job-1", status: "processing" },
-      { id: "item-3", jobId: "job-1", status: "queued" },
+      { jobId: "job-1", status: "ingested" },
+      { jobId: "job-1", status: "processing" },
+      { jobId: "job-1", status: "queued" },
     ]);
 
     await expect(listChannelImports("user-1")).resolves.toEqual([
@@ -100,7 +100,6 @@ describe("channel import launch", () => {
         createdAt,
         startedAt: createdAt,
         finishedAt: null,
-        queuedItemIds: ["item-3"],
         summary: {
           discovered: 3,
           queued: 1,

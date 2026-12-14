@@ -69,7 +69,6 @@ export async function listChannelImports(userId: string) {
 
   const itemRows = await db
     .select({
-      id: channelImportItem.id,
       jobId: channelImportItem.jobId,
       status: channelImportItem.status,
     })
@@ -98,7 +97,6 @@ export async function listChannelImports(userId: string) {
     startedAt: job.startedAt,
     finishedAt: job.finishedAt,
     summary: summarizeImport(itemsByJob.get(job.id) ?? []),
-    queuedItemIds: (itemsByJob.get(job.id) ?? []).filter((item) => item.status === "queued").map((item) => item.id),
   }));
 }
 

@@ -36,7 +36,6 @@ import {
   ALREADY_INDEXED_LABEL,
   countLabel,
   creatorKey,
-  importNeedsPolling,
   importStatusLabel,
   importItemError,
   isActiveImport,
@@ -111,21 +110,17 @@ export function SourcesPage() {
     }
   }, [handoff, isSignedIn, extensionId, capacity.data, browser, userId]);
   const sources = api.imports.sources.useQuery();
-  // An accepted upload stays queued until its workflow claims it; keep polling until then.
-  const hasAcceptedUpload = (jobId: string, queuedIds: readonly string[]) =>
-    Boolean(browser.accepted[jobId]?.some((id) => queuedIds.includes(id)));
+  // Poll every active job from persisted state, so a reload keeps following an accepted upload.
   const jobs = api.imports.list.useQuery(undefined, {
     refetchInterval: (query) =>
-      query.state.data?.some((job) => importNeedsPolling(job, hasAcceptedUpload(job.id, job.queuedItemIds))) ? 2_500 : false,
+      query.state.data?.some((job) => isActiveImport(job.status)) ? 2_500 : false,
   });
   const selectedJob = api.imports.byId.useQuery(
     { jobId: selectedJobId ?? "00000000-0000-4000-8000-000000000000" },
     {
       enabled: Boolean(isSignedIn && selectedJobId),
-      refetchInterval: ({ state: { data } }) =>
-        data && importNeedsPolling(data, hasAcceptedUpload(data.id, data.items.filter((item) => item.status === "queued").map((item) => item.id)))
-          ? 2_500
-          : false,
+      refetchInterval: (query) =>
+        query.state.data && isActiveImport(query.state.data.status) ? 2_500 : false,
     },
   );
 
