@@ -25,7 +25,7 @@ Adapted from https://github.com/kepano/defuddle/blob/aabdc3156a69a45a14fce20b9e4
 */
 import { z } from "zod";
 import { captureSchema, creatorSchema, videoIdSchema, videoInfoSchema, type BrowserCapture, type BrowserDiscovery, type CaptureFailure } from "../src/lib/browser-import";
-import { canonicalYouTubeUrl, parseYouTubeScope, youTubeOembedUrl, youtubeVideoId } from "../src/lib/youtube-url";
+import { canonicalYouTubeUrl, parseYouTubeScope, youTubeOembedUrl, videoIdPattern } from "../src/lib/youtube-url";
 
 const trackSchema = z.object({ baseUrl: z.string().url(), languageCode: z.string(), kind: z.string().optional() });
 const rendererSchema = z.object({
@@ -200,7 +200,7 @@ export async function resolveYouTubeVideo(videoId: string) {
 }
 
 export async function captureYouTubeVideo(videoId: string): Promise<BrowserCapture> {
-  if (!youtubeVideoId.test(videoId)) throw new CaptureError("unsupported");
+  if (!videoIdPattern.test(videoId)) throw new CaptureError("unsupported");
   const budget = operationBudget();
   return withYouTubeTab(async (tabId) => {
     const player = await readPlayer(tabId, videoId, budget());

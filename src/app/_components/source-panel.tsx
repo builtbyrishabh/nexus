@@ -3,6 +3,7 @@
 import { ExternalLink, Play, X } from "lucide-react";
 import {
   createContext,
+  memo,
   type ReactNode,
   type RefObject,
   use,
@@ -31,11 +32,16 @@ const SourcePanelContext = createContext<{
   actions: {
     open: (moment: Moment, placement: Placement, opener: HTMLButtonElement) => void;
     close: () => void;
+    discard: (messageId: string) => void;
   };
-  meta: { openerRef: RefObject<HTMLButtonElement | null> };
+  meta: {
+    panelRef: RefObject<HTMLElement | null>;
+    closeRef: RefObject<HTMLButtonElement | null>;
+  };
 } | null>(null);
 
-function useSourcePanel() {
+/** Access the current thread’s citation controls inside the provider. */
+export function useSourcePanel() {
   const panel = use(SourcePanelContext);
   if (!panel) throw new Error("Citation controls require a SourcePanelProvider");
   return panel;
@@ -53,6 +59,8 @@ export function SourcePanelProvider({
 }) {
   const [state, setState] = useState<Selection>(closed);
   const openerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const value = useMemo(
     () => ({
       state,
@@ -60,6 +68,8 @@ export function SourcePanelProvider({
         open(moment: Moment, placement: Placement, opener: HTMLButtonElement) {
           // The panel’s own row buttons disappear on close. Return to the answer chip.
           if (placement === "inline") openerRef.current = opener;
+          if (panelRef.current) panelRef.current.scrollTop = 0;
+          if (placement === "sources") closeRef.current?.focus({ preventScroll: true });
           setState({
             moment,
             surface: window.matchMedia("(min-width: 64rem)").matches ? "panel" : "sheet",
@@ -70,11 +80,16 @@ export function SourcePanelProvider({
           });
         },
         close() {
-          if (state.surface === "panel") openerRef.current?.focus();
+          openerRef.current?.focus();
+          setState(closed);
+        },
+        discard(messageId: string) {
+          if (state.moment?.messageId !== messageId) return;
+          openerRef.current = null;
           setState(closed);
         },
       },
-      meta: { openerRef },
+      meta: { panelRef, closeRef },
     }),
     [state, threadId],
   );
@@ -107,6 +122,7 @@ function MomentLabel(moment: Moment) {
   );
 }
 
+/** Open a cited moment from an answer or the panel’s source list. */
 export function CitationChip({ moment, placement }: { moment: Moment; placement: Placement }) {
   const { state, actions } = useSourcePanel();
   const { citation, messageId } = moment;
@@ -120,7 +136,7 @@ export function CitationChip({ moment, placement }: { moment: Moment; placement:
       aria-label={`Open source ${momentNumber(moment)}${citation.timestamp ? ` at ${citation.timestamp}` : ""}`}
       title={citation.title}
       onClick={(event) => actions.open(moment, placement, event.currentTarget)}
-      className="mx-0.5 inline-flex min-h-7 touch-manipulation items-center rounded-md border border-transparent bg-primary/10 px-2 align-[1px] text-[0.8125rem] leading-tight font-semibold text-primary hover:border-current focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:underline aria-pressed:underline-offset-2"
+      className="mx-0.5 inline-flex min-h-7 touch-manipulation items-center rounded-md border border-transparent bg-primary/10 px-2 align-[1px] text-[0.8125rem] leading-tight font-semibold text-foreground hover:border-current focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-foreground aria-pressed:text-background aria-pressed:underline aria-pressed:underline-offset-2"
     >
       <MomentLabel {...moment} />
     </button>
@@ -257,19 +273,21 @@ function CitedList({ moment }: { moment: Moment }) {
   );
 }
 
-function SourcePanel({ moment }: { moment: Moment }) {
-  const { actions } = useSourcePanel();
+const SourcePanel = memo(function SourcePanel({ moment }: { moment: Moment }) {
+  const { actions, meta } = useSourcePanel();
   const { citation } = moment;
   const id = youTubeVideoId(citation.url);
   const embedUrl = id && youTubeEmbedUrl(id, citation.startSec);
 
   return (
     <aside
+      ref={meta.panelRef}
       aria-label="Cited source"
       className="w-[clamp(22rem,36vw,32.5rem)] shrink-0 overflow-y-auto border-l bg-card px-6 pb-6"
     >
       <div className="sticky top-0 z-10 flex justify-end bg-card py-1.5">
         <Button
+          ref={meta.closeRef}
           variant="ghost"
           size="icon"
           aria-label="Close source details"
@@ -287,23 +305,21 @@ function SourcePanel({ moment }: { moment: Moment }) {
       <CitedList moment={moment} />
     </aside>
   );
-}
+});
 
-function SourceSheet({ moment }: { moment: Moment }) {
-  const {
-    actions,
-    meta: { openerRef },
-  } = useSourcePanel();
+const SourceSheet = memo(function SourceSheet({ moment }: { moment: Moment }) {
+  const { actions } = useSourcePanel();
   const id = youTubeVideoId(moment.citation.url);
   return (
-    <Sheet open onOpenChange={actions.close}>
+    // Let Radix finish the exit animation before clearing the selection on focus return.
+    <Sheet defaultOpen>
       <SheetContent
         side="bottom"
         aria-describedby={undefined}
-        className="max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] motion-reduce:animate-none"
+        className="max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-2xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          openerRef.current?.focus();
+          actions.close();
         }}
       >
         <SheetTitle className="text-lg font-semibold text-primary">
@@ -314,4 +330,4 @@ function SourceSheet({ moment }: { moment: Moment }) {
       </SheetContent>
     </Sheet>
   );
-}
+});

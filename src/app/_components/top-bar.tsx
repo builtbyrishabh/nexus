@@ -9,6 +9,7 @@ import { useNewChat } from "~/app/_components/use-new-chat";
 import { Button } from "~/components/ui/button";
 import { SidebarTrigger } from "~/components/ui/sidebar";
 
+/** Keep account actions and mobile navigation available across pages. */
 export function TopBar() {
   const { newChat, threadOpen } = useNewChat();
   return (

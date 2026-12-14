@@ -116,10 +116,12 @@ describe("AnswerText", () => {
       }),
     );
 
-    expect(html).toContain("<button");
-    expect(html).toContain('aria-label="Open source 1 at 1:05"');
-    expect(html).toMatch(/>\[1\]<svg.*1:05<\/span>/);
-    expect(html).toContain('aria-pressed="false"');
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    const chip = container.querySelector("button");
+    expect(chip?.getAttribute("aria-label")).toBe("Open source 1 at 1:05");
+    expect(chip?.textContent).toBe("[1]1:05");
+    expect(chip?.getAttribute("aria-pressed")).toBe("false");
     expect(html).not.toContain("chunk-1");
     expect(html).not.toContain('href="https://youtu.be/UF8uR6Z6KLc?t=65"');
   });

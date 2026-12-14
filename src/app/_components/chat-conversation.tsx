@@ -27,7 +27,7 @@ import {
   type LibraryCreator,
   useLibraryCreator,
 } from "~/app/_components/creator";
-import { SourcePanelProvider } from "~/app/_components/source-panel";
+import { SourcePanelProvider, useSourcePanel } from "~/app/_components/source-panel";
 import { countLabel } from "~/app/_components/source-view";
 import { captureEvent } from "~/lib/telemetry/client";
 import { textOf } from "~/app/_components/message-text";
@@ -110,6 +110,22 @@ function AssistantLabel({ creator }: { creator: LibraryCreator }) {
       <CreatorAvatar creator={creator} className="size-6.5 text-2xl" />
       {`From ${creator.name}’s videos`}
     </div>
+  );
+}
+
+function RetryResponse({ message, onRetry }: { message?: UIMessage; onRetry: () => void }) {
+  const { actions } = useSourcePanel();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        if (message?.role === "assistant") actions.discard(message.id);
+        onRetry();
+      }}
+      className="mt-2 inline-flex items-center gap-1.5 font-medium text-foreground hover:underline"
+    >
+      <RotateCcw aria-hidden="true" className="size-3.5" /> Retry response
+    </button>
   );
 }
 
@@ -293,13 +309,7 @@ export function ChatConversation({
                     {knownError ?? "Nexus couldn't finish that response."}
                   </p>
                   {!knownError && (
-                    <button
-                      type="button"
-                      onClick={retryLastResponse}
-                      className="mt-2 inline-flex items-center gap-1.5 font-medium text-foreground hover:underline"
-                    >
-                      <RotateCcw className="size-3.5" /> Retry response
-                    </button>
+                    <RetryResponse message={lastMessage} onRetry={retryLastResponse} />
                   )}
                 </div>
               )}

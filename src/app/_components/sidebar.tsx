@@ -33,7 +33,7 @@ export function Sidebar() {
   const router = useRouter();
   const utils = api.useUtils();
   const { newChat } = useNewChat();
-  const { setOpenMobile, state } = useSidebar();
+  const { isMobile, setOpenMobile, state } = useSidebar();
   const [activeId, setActiveId] = useQueryState("id");
   const [chatActionError, setChatActionError] = useState<string | null>(null);
   const deletedActiveChat = useRef<string | null>(null);
@@ -82,6 +82,9 @@ export function Sidebar() {
     onSettled: () => void utils.chats.list.invalidate(),
   });
 
+  const toggleLabel = isMobile
+    ? "Close navigation"
+    : state === "expanded" ? "Collapse sidebar" : "Expand sidebar";
   const onChats = pathname === "/chats";
 
   function selectThread(id: string) {
@@ -95,8 +98,8 @@ export function Sidebar() {
     <SidebarRoot collapsible="icon">
       <SidebarHeader>
         <SidebarTrigger
-          aria-label={state === "expanded" ? "Collapse sidebar" : "Expand sidebar"}
-          title={state === "expanded" ? "Collapse sidebar" : "Expand sidebar"}
+          aria-label={toggleLabel}
+          title={toggleLabel}
           className="group-data-[collapsible=icon]:mx-auto"
         />
         <SidebarMenu>

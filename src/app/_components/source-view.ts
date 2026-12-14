@@ -25,7 +25,7 @@ export function creatorKey(source: {
 }
 
 /**
- * Select the same creator group as the library tabs, newest publication first. `shared` marks a
+ * Select the same creator group as the library tabs, most recently added first. `shared` marks a
  * creator from the shared catalog (any of their videos is public), which earns the portrait and
  * the catalog's starter questions.
  */
@@ -39,7 +39,7 @@ export function libraryCreator(sources: RouterOutputs["imports"]["sources"]) {
     const key = creatorKey(source);
     const videos = sources
       .filter((video) => creatorKey(video) === key)
-      .sort((a, b) => (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0));
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     const shared = videos.some((video) => video.isPublic);
     return {
       name,

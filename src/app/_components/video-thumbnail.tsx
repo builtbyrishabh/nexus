@@ -1,6 +1,7 @@
 import { cn } from "~/lib/utils";
 import { youTubeThumbnail } from "~/lib/youtube-url";
 
+/** Load a YouTube poster eagerly for the hero and lazily elsewhere. */
 export function VideoThumbnail({
   id,
   size,

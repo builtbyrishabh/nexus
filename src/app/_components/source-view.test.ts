@@ -92,12 +92,12 @@ describe("libraryCreator", () => {
     author: "Alex Hormozi",
     creatorHandle: "alexhormozi",
     isPublic: true,
-    createdAt: new Date(),
+    createdAt: new Date("2026-01-01"),
     publishedAt: new Date("2025-03-01"),
   };
 
-  it("selects only the first named creator’s videos, newest first", () => {
-    const newer = { ...video, id: "2", publishedAt: new Date("2026-03-01") };
+  it("selects only the first named creator’s videos, in creation order even without publish dates", () => {
+    const newer = { ...video, id: "2", createdAt: new Date("2026-03-01"), publishedAt: null };
     expect(
       libraryCreator([
         { ...video, author: " ", creatorHandle: null },

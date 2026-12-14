@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { channelId, youtubeVideoId, youTubeScopeSchema } from "./youtube-url";
+import { channelId, videoIdPattern, youTubeScopeSchema } from "./youtube-url";
 
 export const importJobIdSchema = z.uuid();
-export const videoIdSchema = z.string().regex(youtubeVideoId);
+export const videoIdSchema = z.string().regex(videoIdPattern);
 export const extensionIdSchema = z.string().regex(/^[a-p]{32}$/);
 export const creatorSchema = z.object({
   channelId: z.string().regex(channelId),
