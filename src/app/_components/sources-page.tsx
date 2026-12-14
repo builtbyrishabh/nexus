@@ -108,8 +108,9 @@ export function SourcesPage() {
   useEffect(() => { discoveryTarget.current = null; }, [userId]);
   useEffect(() => {
     // A lookup waits for a capacity refresh, so it never skips against a stale library.
-    if (!handoff || !isSignedIn || !extensionId || !capacity.data || capacity.isFetching || capacity.data.remaining === 0 || browser.busy) return;
-    // Library changes (a removal, a finished import) re-run discovery against the new skip list.
+    if (!handoff || !isSignedIn || !extensionId || !capacity.data || capacity.isFetching || browser.busy) return;
+    // Library changes (a removal, a finished import, another tab taking the last slot) drop the old
+    // lookup and its error, then look up again against the new skip list while a slot remains.
     const key = `${userId}:${handoff}:${extensionId}:${capacity.data.used}:${capacity.data.skipIds.length}:${lookupAttempt}`;
     if (discoveryTarget.current === key) return;
     discoveryTarget.current = key;
@@ -669,7 +670,7 @@ function ChromeImport({
           {maximum > 0 ? <label className="space-y-1 text-sm">Videos to import
             <Input type="number" inputMode="numeric" required min={1} max={maximum} step={1} value={count ?? maximum}
               onChange={(event) => onCount(event.currentTarget.value)} />
-          </label> : discovery.exhausted && <p className="text-sm text-muted-foreground">{discovery.skipped ? "You already have every video from this channel." : "This channel has no videos to import."}</p>}
+          </label> : discovery.exhausted && !discovery.videoIds.length && <p className="text-sm text-muted-foreground">{discovery.skipped ? "You already have every video from this channel." : "This channel has no videos to import."}</p>}
         </>}
 
         <Show when="signed-in">

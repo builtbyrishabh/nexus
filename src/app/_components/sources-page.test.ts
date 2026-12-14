@@ -10,7 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { SourcesPage } from "~/app/_components/sources-page";
 import type { BrowserDiscovery } from "~/lib/browser-import";
-import { api } from "~/trpc/react";
+import { api, type RouterOutputs } from "~/trpc/react";
 
 vi.mock("~/server/api/root", () => ({}));
 vi.mock("@clerk/nextjs", () => ({
@@ -27,13 +27,15 @@ const discovery: BrowserDiscovery = {
   exhausted: false,
 };
 
-const emptyLibrary = { limit: 10, used: 0, remaining: 10, skipIds: [] as string[] };
+type Library = RouterOutputs["imports"]["capacity"];
+const emptyLibrary: Library = { limit: 10, used: 0, remaining: 10, skipIds: [] };
+const fullLibrary: Library = { limit: 10, used: 10, remaining: 0, skipIds: Array.from({ length: 10 }, (_, index) => `video-${index}`) };
 
 /**
  * Render the Sources page opened from a Chrome handoff, against a stubbed extension and API. Each
  * capacity fetch takes the next library state; the last one repeats.
  */
-async function renderHandoff(extensionReplies: unknown[], libraries = [emptyLibrary]) {
+async function renderHandoff(extensionReplies: unknown[], libraries: Library[] = [emptyLibrary]) {
   const sendMessage = vi.fn((_id: string, _request: unknown, reply: (response: unknown) => void) => {
     reply(extensionReplies.shift());
   });
@@ -73,6 +75,9 @@ async function renderHandoff(extensionReplies: unknown[], libraries = [emptyLibr
   return { container, sendMessage, waitForText };
 }
 
+const buttonNamed = (container: HTMLElement, name: string) =>
+  [...container.querySelectorAll("button")].find((button) => button.textContent === name);
+
 const cleanups: Array<() => Promise<unknown>> = [];
 const onCleanup = (cleanup: () => Promise<unknown>) => cleanups.push(cleanup);
 afterEach(async () => {
@@ -91,11 +96,34 @@ it.each([
   );
   await waitForText("Channel discovery failed (blocked)");
 
-  const retry = [...container.querySelectorAll("button")].find((button) => button.textContent === "Try again");
-  await act(async () => retry?.click());
+  await act(async () => buttonNamed(container, "Try again")?.click());
   await waitForText("Found 1 new video");
   expect(sendMessage).toHaveBeenCalledTimes(2);
   expect(sendMessage.mock.calls[1]?.[1]).toMatchObject({ type: "discover", skipIds });
+});
+
+it("drops the failed lookup when Try again finds the library filled in another tab", async () => {
+  const { container, sendMessage, waitForText } = await renderHandoff(
+    [{ ok: false, error: "blocked" }],
+    [emptyLibrary, fullLibrary],
+  );
+  await waitForText("Channel discovery failed (blocked)");
+
+  await act(async () => buttonNamed(container, "Try again")?.click());
+  await waitForText("0 slots available");
+  expect(container.textContent).not.toContain("Channel discovery failed");
+  expect(buttonNamed(container, "Import latest videos")?.disabled).toBe(true);
+  expect(sendMessage).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { channel: "with no videos", skipped: 0, text: "This channel has no videos to import." },
+  { channel: "already imported", skipped: 3, text: "You already have every video from this channel." },
+])("says why a channel $channel has nothing to import", async ({ skipped, text }) => {
+  const { waitForText } = await renderHandoff([
+    { ok: true, type: "discover", discovery: { ...discovery, videoIds: [], skipped, exhausted: true } },
+  ]);
+  await waitForText(text);
 });
 
 it("still opens the Chrome handoff when the browser denies storage", async () => {
