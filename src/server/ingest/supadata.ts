@@ -1,7 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 
-import { UserFacingError } from "~/server/domain/channel-import";
+import { UserFacingError } from "~/server/domain/errors";
 import type { Segment } from "~/server/domain/types";
 import { metaText } from "~/server/ingest/meta-text";
 

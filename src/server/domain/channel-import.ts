@@ -2,6 +2,7 @@ import type {
   ChannelImport,
   ChannelImportItem,
 } from "~/server/db/schema";
+import { UserFacingError } from "~/server/domain/errors";
 
 export type ImportJobStatus = ChannelImport["status"];
 export type ImportItemStatus = ChannelImportItem["status"];
@@ -47,9 +48,6 @@ export function canRetryImport(
     (status === "completed" && failedItems > 0)
   );
 }
-
-/** A failure whose message is written for the user, so Sources may show it as is. */
-export class UserFacingError extends Error {}
 
 /** An import request Nexus refuses; `code` is the tRPC error the imports router maps it to. */
 export class ImportRefusedError extends UserFacingError {

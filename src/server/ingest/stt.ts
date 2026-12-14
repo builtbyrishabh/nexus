@@ -2,7 +2,7 @@ import { createAssemblyAI } from "@ai-sdk/assemblyai";
 import { transcribe } from "ai";
 
 import { env } from "~/env";
-import { UserFacingError } from "~/server/domain/channel-import";
+import { UserFacingError } from "~/server/domain/errors";
 import type { Segment, SttProvider } from "~/server/domain/types";
 
 /**

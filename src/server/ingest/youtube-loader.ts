@@ -6,7 +6,7 @@ import { YoutubeTranscript } from "youtube-transcript";
 
 import { env } from "~/env";
 import { creatorHandleOf, creatorHandleOfUrl, parseYouTubeScope, youTubeOembedUrl } from "~/lib/youtube-url";
-import { UserFacingError } from "~/server/domain/channel-import";
+import { UserFacingError } from "~/server/domain/errors";
 import type {
   ChannelScope,
   Segment,

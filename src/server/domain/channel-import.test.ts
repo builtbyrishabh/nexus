@@ -7,8 +7,8 @@ import {
   ImportRefusedError,
   importErrorMessage,
   summarizeImport,
-  UserFacingError,
 } from "~/server/domain/channel-import";
+import { UserFacingError } from "~/server/domain/errors";
 
 describe("channel import summary", () => {
   it("derives every count from item state", () => {

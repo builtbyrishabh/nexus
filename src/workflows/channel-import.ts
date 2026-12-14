@@ -14,8 +14,8 @@ import {
 import {
   CHANNEL_IMPORT_LIMIT,
   importErrorMessage,
-  UserFacingError,
 } from "~/server/domain/channel-import";
+import { UserFacingError } from "~/server/domain/errors";
 import { admitLibraryVideos, attachSourceToUser, reusableLibraryVideo } from "~/server/domain/source-library";
 import type { SourceRef } from "~/server/domain/types";
 import { IN_FLIGHT } from "~/server/ingest/channel";
