@@ -134,9 +134,10 @@ There is no application-level ask function, history window, persistence callback
 
 The model writes `[n]` after a supported claim. Each assistant message builds a
 `ReadonlyMap<number, CatalogEvidence>` from its own completed search outputs. The renderer
-omits unresolved markers and numbers the controls by first mention. The footer lists only cited
-evidence, deduplicated by chunk and grouped by video. Inline controls and footer moments open
-the source detail, which quotes `rawText`, labels generated `context`, and links to the timestamp.
+omits unresolved markers and numbers chips by first mention, deduplicating by chunk. Each chip
+shows its timestamp when available. Selecting one opens a desktop panel or a phone sheet with
+the title and verbatim `rawText`. YouTube sources link to the cited moment. The desktop panel
+also groups the answer’s cited moments by video and loads a player on demand.
 
 ## Evaluation contract
 

@@ -9,12 +9,10 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AnswerText,
   CitedAnswer,
-  SourceDetail,
-  SourcesFooter,
   citationRegistry,
   citedSources,
-  groupCitedSources,
 } from "~/app/_components/answer";
+import { SourcePanelProvider } from "~/app/_components/source-panel";
 import { parseCitations } from "~/server/domain/citations";
 
 const citation = {
@@ -86,8 +84,14 @@ describe("citationRegistry", () => {
 });
 
 /** Render `AnswerText` with the markers `CitedAnswer` would parse from its text. */
-function answerText(props: Omit<ComponentProps<typeof AnswerText>, "numbers">) {
-  return createElement(AnswerText, { ...props, numbers: parseCitations(props.text).numbers });
+function answerText(props: Omit<ComponentProps<typeof AnswerText>, "numbers" | "messageId">) {
+  return withPanel(createElement(AnswerText, {
+    ...props, messageId: "answer", numbers: parseCitations(props.text).numbers,
+  }));
+}
+
+function withPanel(children: React.ReactNode) {
+  return createElement(SourcePanelProvider, { threadId: "thread-1", children });
 }
 
 describe("AnswerText", () => {
@@ -113,27 +117,26 @@ describe("AnswerText", () => {
     );
 
     expect(html).toContain("<button");
-    expect(html).toContain('aria-label="Open source 1"');
-    expect(html).toContain(">1</button>");
+    expect(html).toContain('aria-label="Open source 1 at 1:05"');
+    expect(html).toMatch(/>\[1\]<svg.*1:05<\/span>/);
+    expect(html).toContain('aria-pressed="false"');
     expect(html).not.toContain("chunk-1");
     expect(html).not.toContain('href="https://youtu.be/UF8uR6Z6KLc?t=65"');
   });
 
   it("keeps bracketed numbers in Markdown code and out of the source controls", () => {
     const html = renderToStaticMarkup(
-      createElement(CitedAnswer, {
+      withPanel(createElement(CitedAnswer, {
         message: assistantMessage(
           "code",
           { evidence: [citation] },
           "Single `[1]` and double ``a ` [1]``.\n\n~~~text\n[1]\n~~~",
         ),
-        threadId: "thread-1",
-      }),
+      })),
     );
 
     expect(html.match(/\[1\]/g)).toHaveLength(3);
-    expect(html).not.toContain('aria-label="Open source 1"');
-    expect(html).not.toContain("cited moment");
+    expect(html).not.toContain('aria-label="Open source 1 at 1:05"');
   });
 
   it("numbers adjacent citations by first mention and reuses numbers for repeated chunks", () => {
@@ -153,7 +156,7 @@ describe("AnswerText", () => {
     );
 
     expect(
-      Array.from(html.matchAll(/aria-label="Open source (\d)"/g), (match) => match[1]),
+      Array.from(html.matchAll(/aria-label="Open source (\d) at 1:05"/g), (match) => match[1]),
     ).toEqual(["1", "2", "1"]);
   });
 
@@ -165,7 +168,7 @@ describe("AnswerText", () => {
       }),
     );
 
-    expect(html.match(/aria-label="Open source 1"/g)).toHaveLength(4);
+    expect(html.match(/aria-label="Open source 1 at 1:05"/g)).toHaveLength(4);
   });
 
   it("keeps repeated markers separated by prose", () => {
@@ -173,12 +176,12 @@ describe("AnswerText", () => {
       answerText({ text: "One [1]. [1]", citations: new Map([[1, citation]]) }),
     );
 
-    expect(html.match(/aria-label="Open source 1"/g)).toHaveLength(2);
+    expect(html.match(/aria-label="Open source 1 at 1:05"/g)).toHaveLength(2);
   });
 
   it("adds citation chips mid-stream while preserving focus on the first chip", async () => {
     const second = { ...citation, n: 2, citationId: "chunk-2", title: "Second video" };
-    const onCitationClick = vi.fn();
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
@@ -190,10 +193,9 @@ describe("AnswerText", () => {
           text: "First claim [1].\n\nSecond claim [2",
           citations: new Map([[1, citation]]),
           streaming: true,
-          onCitationClick,
         }));
       });
-      const firstChip = container.querySelector<HTMLButtonElement>('[aria-label="Open source 1"]');
+      const firstChip = container.querySelector<HTMLButtonElement>('[aria-label="Open source 1 at 1:05"]');
       if (!firstChip) throw new Error("Expected the first citation chip");
       firstChip.focus();
       expect(document.activeElement).toBe(firstChip);
@@ -204,15 +206,18 @@ describe("AnswerText", () => {
           text: "First claim [1].\n\nSecond claim [2].",
           citations: new Map([[1, citation], [2, second]]),
           streaming: true,
-          onCitationClick,
         }));
       });
 
       expect(document.activeElement).toBe(firstChip);
-      const secondChip = container.querySelector<HTMLButtonElement>('[aria-label="Open source 2"]');
+      const secondChip = container.querySelector<HTMLButtonElement>('[aria-label="Open source 2 at 1:05"]');
       if (!secondChip) throw new Error("Expected the streamed citation chip");
-      secondChip.click();
-      expect(onCitationClick).toHaveBeenCalledWith(second);
+      await act(async () => secondChip.click());
+      expect(container.querySelector("aside h2")?.textContent).toBe(second.title);
+      const close = container.querySelector<HTMLButtonElement>('[aria-label="Close source details"]');
+      if (!close) throw new Error("Expected the panel close button");
+      await act(async () => close.click());
+      expect(document.activeElement).toBe(secondChip);
     } finally {
       await act(() => root.unmount());
       container.remove();
@@ -244,20 +249,19 @@ describe("AnswerText", () => {
 
     expect(html).toMatch(/<h1[^>]*>Pricing<button/);
     expect(html).toContain('type="checkbox"');
-    expect(html.match(/aria-label="Open source \d"/g)).toHaveLength(4);
+    expect(html.match(/aria-label="Open source \d at 1:05"/g)).toHaveLength(4);
     expect(html).toContain("a[9]/b");
   });
 
   it("renders a finished answer's unclosed backtick literally instead of repairing it", () => {
     const html = renderToStaticMarkup(
-      createElement(CitedAnswer, {
+      withPanel(createElement(CitedAnswer, {
         message: assistantMessage("done", { evidence: [citation] }, "Example `[1]"),
-        threadId: "thread-1",
-      }),
+      })),
     );
 
     expect(html).toContain("Example `");
-    expect(html).toContain('aria-label="Open source 1"');
+    expect(html).toContain('aria-label="Open source 1 at 1:05"');
   });
 
   it("drops the streaming repair in place when the answer finishes", async () => {
@@ -276,15 +280,15 @@ describe("AnswerText", () => {
       await act(() => render(true));
       // While streaming, the unclosed backtick is repaired into code, so its marker isn't a chip.
       expect(container.textContent).not.toContain("Example `");
-      expect(container.querySelectorAll('[aria-label="Open source 1"]')).toHaveLength(1);
-      const chip = container.querySelector<HTMLButtonElement>('[aria-label="Open source 1"]');
+      expect(container.querySelectorAll('[aria-label="Open source 1 at 1:05"]')).toHaveLength(1);
+      const chip = container.querySelector<HTMLButtonElement>('[aria-label="Open source 1 at 1:05"]');
       if (!chip) throw new Error("Expected a citation chip");
       chip.focus();
 
       await act(() => render(false));
 
       expect(container.textContent).toContain("Example `");
-      expect(container.querySelectorAll('[aria-label="Open source 1"]')).toHaveLength(2);
+      expect(container.querySelectorAll('[aria-label="Open source 1 at 1:05"]')).toHaveLength(2);
       expect(document.activeElement).toBe(chip);
     } finally {
       await act(() => root.unmount());
@@ -329,148 +333,5 @@ describe("citedSources", () => {
         citations,
       ).map((source) => source.citationId),
     ).toEqual(["chunk-2", "chunk-1"]);
-  });
-});
-
-describe("groupCitedSources", () => {
-  it("groups cited moments from the same video without changing their order", () => {
-    const secondVideo = {
-      ...citation,
-      citationId: "chunk-2",
-      title: "Second video",
-      url: "https://youtu.be/def?t=12",
-      startSec: 12,
-      timestamp: "0:12",
-    };
-    const sameVideoLater = {
-      ...citation,
-      citationId: "chunk-3",
-      url: "https://youtu.be/UF8uR6Z6KLc?t=144",
-      startSec: 144,
-      timestamp: "2:24",
-    };
-
-    expect(
-      groupCitedSources([citation, secondVideo, sameVideoLater]).map((group) =>
-        group.citations.map((item) => item.citationId),
-      ),
-    ).toEqual([["chunk-1", "chunk-3"], ["chunk-2"]]);
-  });
-});
-
-describe("SourcesFooter", () => {
-  it("renders no empty sources section", () => {
-    expect(
-      renderToStaticMarkup(
-        createElement(SourcesFooter, {
-          sources: [],
-          onSourceClick: () => undefined,
-        }),
-      ),
-    ).toBe("");
-  });
-
-  it("shows one video row with each cited timestamp", () => {
-    const later = {
-      ...citation,
-      citationId: "chunk-later",
-      url: "https://youtu.be/UF8uR6Z6KLc?t=144",
-      startSec: 144,
-      timestamp: "2:24",
-    };
-    const html = renderToStaticMarkup(
-      createElement(SourcesFooter, {
-        sources: [citation, later],
-        onSourceClick: () => undefined,
-      }),
-    );
-
-    expect(html).toContain("1 video");
-    expect(html).toContain("2 cited moments");
-    expect(html).toContain("1:05");
-    expect(html).toContain("2:24");
-    expect(html).toContain("flex-wrap");
-    expect(html).toContain('aria-label="Open Example video at 1:05"');
-    expect(html).toContain('aria-label="Open Example video at 2:24"');
-    expect(html).not.toContain('href="https://youtu.be/UF8uR6Z6KLc?t=65"');
-  });
-});
-
-describe("SourceDetail", () => {
-  it("keeps the raw transcript quote separate from generated context", () => {
-    const html = renderToStaticMarkup(
-      createElement(SourceDetail, { citation }),
-    );
-
-    expect(html).toContain("Transcript excerpt");
-    expect(html).toContain("Exact transcript text");
-    expect(html).toContain("Generated context · not a quote");
-    expect(html).toContain("Generated context");
-    expect(html).toContain('href="https://youtu.be/UF8uR6Z6KLc?t=65"');
-    expect(html).toContain("<dialog");
-  });
-
-  it("links non-timestamped evidence without inventing a time", () => {
-    const { startSec: _startSec, timestamp: _timestamp, ...untimedCitation } =
-      citation;
-    const html = renderToStaticMarkup(
-      createElement(SourceDetail, {
-        citation: {
-          ...untimedCitation,
-          url: "https://www.youtube.com/watch?v=UF8uR6Z6KLc",
-        },
-      }),
-    );
-
-    expect(html).toContain('href="https://www.youtube.com/watch?v=UF8uR6Z6KLc"');
-    expect(html).toContain("Watch on YouTube");
-    expect(html).not.toContain("Watch on YouTube at");
-  });
-
-  it.each([
-    "javascript:void(0)",
-    "http://www.youtube.com/watch?v=UF8uR6Z6KLc",
-    "https://www.youtube.com.example.org/watch?v=UF8uR6Z6KLc",
-    "https://www.youtube.com/redirect?q=https://example.org/",
-  ])("shows the citation excerpt without linking unsupported URLs", (url) => {
-    const html = renderToStaticMarkup(createElement(SourceDetail, { citation: { ...citation, url } }));
-
-    expect(html).toContain(citation.rawText);
-    expect(html).not.toContain("href=");
-  });
-});
-
-describe("CitedAnswer", () => {
-  it("shows cited sources below a completed answer", () => {
-    const html = renderToStaticMarkup(
-      createElement(CitedAnswer, {
-        threadId: "thread-1",
-        message: assistantMessage(
-          "grounded",
-          { evidence: [citation, { ...citation, n: 2 }] },
-          "Grounded answer [1][2].",
-        ),
-      }),
-    );
-
-    expect(html).toContain("Sources");
-    expect(html).toContain("1 cited moment");
-  });
-
-  it("keeps inline citations active while hiding the footer during streaming", () => {
-    const html = renderToStaticMarkup(
-      createElement(CitedAnswer, {
-        threadId: "thread-1",
-        message: assistantMessage(
-          "streaming",
-          { evidence: [citation] },
-          "Streaming answer [1]",
-        ),
-        streaming: true,
-      }),
-    );
-
-    expect(html).toContain('aria-label="Open source 1"');
-    expect(html).not.toContain("Sources");
   });
 });

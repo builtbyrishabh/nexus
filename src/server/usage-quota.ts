@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 
+import { GUEST_DAILY_CHAT_LIMIT } from "~/lib/chat-limits";
 import { db } from "~/server/db";
 import { dailyUsage } from "~/server/db/schema";
 import type { Viewer } from "~/server/viewer";
@@ -8,7 +9,7 @@ export const DAILY_LIMITS = {
   chat: 100,
   import: 3,
   // Public demo: each guest browser, plus one pool shared by all guests to cap total spend.
-  guestChat: 20,
+  guestChat: GUEST_DAILY_CHAT_LIMIT,
   guestChatTotal: 1000,
 } as const;
 

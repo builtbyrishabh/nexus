@@ -92,6 +92,10 @@ it("discards in-flight history on return, never resends the seed, and falls back
       ),
     )));
 
+    await vi.waitFor(async () => {
+      await act(async () => undefined);
+      expect(container.textContent).toContain("Your library is empty");
+    });
     await click("Send");
     expect(post).toHaveBeenCalledTimes(1);
     expect(oldHistory).toBeDefined();
