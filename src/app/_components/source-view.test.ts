@@ -108,19 +108,22 @@ describe("libraryCreator", () => {
     ).toEqual({
       name: video.author,
       handle: "@alexhormozi",
+      shared: true,
       portrait: "/creators/alexhormozi.jpg",
       videos: [newer, video],
     });
     expect(libraryCreator([])).toBeNull();
   });
 
-  it("omits channel IDs and reserves the portrait for public rows", () => {
-    const privateVideo = { ...video, isPublic: false };
-    expect(
-      libraryCreator([{ ...privateVideo, creatorHandle: "UC0123456789abcdefghijkl" }]),
-    ).toMatchObject({ handle: null, portrait: null });
-    expect(
-      libraryCreator([{ ...privateVideo, author: null, creatorHandle: "@creator" }]),
-    ).toMatchObject({ name: "@creator", handle: "@creator", portrait: null });
+  const privateVideo = { ...video, id: "3", isPublic: false };
+  const shared = { shared: true, portrait: "/creators/alexhormozi.jpg" };
+  const own = { shared: false, portrait: null };
+  it.each([
+    ["omits a channel ID handle", [{ ...privateVideo, creatorHandle: "UC0123456789abcdefghijkl" }], { handle: null, ...own }],
+    ["names a creator by handle", [{ ...privateVideo, author: null, creatorHandle: "@creator" }], { name: "@creator", handle: "@creator", ...own }],
+    // A new private upload of a shared creator keeps both the portrait and the catalog's starters.
+    ["keeps a shared creator shared", [{ ...privateVideo, publishedAt: new Date("2026-06-01") }, video], shared],
+  ])("%s, and shares the portrait and starters only for a public creator", (_, sources, expected) => {
+    expect(libraryCreator(sources)).toMatchObject(expected);
   });
 });

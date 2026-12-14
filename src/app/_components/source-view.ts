@@ -24,7 +24,11 @@ export function creatorKey(source: {
   return "unknown";
 }
 
-/** Select the same creator group as the library tabs, newest publication first. */
+/**
+ * Select the same creator group as the library tabs, newest publication first. `shared` marks a
+ * creator from the shared catalog (any of their videos is public), which earns the portrait and
+ * the catalog's starter questions.
+ */
 export function libraryCreator(sources: RouterOutputs["imports"]["sources"]) {
   for (const source of sources) {
     const slug = source.creatorHandle?.trim().replace(/^@/, "");
@@ -36,10 +40,12 @@ export function libraryCreator(sources: RouterOutputs["imports"]["sources"]) {
     const videos = sources
       .filter((video) => creatorKey(video) === key)
       .sort((a, b) => (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0));
+    const shared = videos.some((video) => video.isPublic);
     return {
       name,
       handle,
-      portrait: source.isPublic ? "/creators/alexhormozi.jpg" : null,
+      shared,
+      portrait: shared ? "/creators/alexhormozi.jpg" : null,
       videos,
     };
   }

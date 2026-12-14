@@ -118,8 +118,8 @@ export function ChatLanding({ onStart }: { onStart: (text: string) => void }) {
     );
   }
 
-  const { name, handle, videos } = creator;
-  const starters = videos[0]?.isPublic
+  const { name, handle, shared, videos } = creator;
+  const starters = shared
     ? ["How would Alex get his first 10 clients?", "When should I raise my prices?"]
     : [`What are ${name}’s most important ideas?`, `What advice does ${name} repeat most often?`];
 
